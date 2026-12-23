@@ -51,11 +51,18 @@ jobs:
       - name: Keine privaten Adressen im Quelltext
         shell: pwsh
         run: |
-          $muster = @('192\.168\.\d', '10\.\d+\.\d+\.\d+', '172\.(1[6-9]|2\d|3[01])\.\d+\.\d+')
+          # POSIX-Ausdruecke: "\d" gibt es hier nicht, es muss [0-9] heissen.
+          $muster = @('192\.168\.[0-9]', '10\.[0-9]+\.[0-9]+\.[0-9]+',
+                      '172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+')
           $eigen = '${{ vars.PRIVATE_PATTERN }}'
           if ($eigen) { $muster += $eigen }
           $treffer = git grep -nIE ($muster -join '|') -- . ':(exclude).github' ':(exclude)CHANGELOG.md'
-          if ($LASTEXITCODE -eq 0 -and $treffer) {
+          # git grep endet mit 1, wenn es nichts findet - also im Gutfall. Der Code
+          # muss deshalb hier verbraucht werden, sonst scheitert der Schritt genau
+          # dann, wenn der Quelltext sauber ist.
+          $gefunden = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          if ($gefunden -and $treffer) {
             $treffer | ForEach-Object { Write-Host "  $_" }
             throw 'Private Adressen im Quelltext gefunden - bitte durch neutrale Beispiele ersetzen.'
           }
