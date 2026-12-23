@@ -13,9 +13,22 @@ public static class Paths
     public static string DataDir { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VoicePTT");
 
-    /// <summary>%LOCALAPPDATA%\VoicePTT (auch der Ort der alten Python-Installation)</summary>
-    public static string LocalDir { get; } = Path.Combine(
+    private static readonly string LocalDefault = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoicePTT");
+
+    private static string _localOverride;
+
+    /// <summary>%LOCALAPPDATA%\VoicePTT (auch der Ort der alten Python-Installation)</summary>
+    public static string LocalDir => _localOverride ?? LocalDefault;
+
+    /// <summary>Nur fuer Tests: legt Protokoll und Update-Ordner woanders hin, damit
+    /// ein Testlauf weder das Protokoll des Benutzers vollschreibt noch einen
+    /// bereitliegenden Installer wegraeumt.</summary>
+    public static void RedirectLocalDir(string pfad)
+    {
+        _localOverride = pfad;
+        Directory.CreateDirectory(pfad);
+    }
 
     public static string ConfigPath => Path.Combine(DataDir, "config.json");
     public static string LogPath => Path.Combine(LocalDir, "client.log");

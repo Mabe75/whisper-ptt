@@ -44,6 +44,23 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Version: $v"
 
+      # Das Repository ist oeffentlich. Private Adressen gehoeren deshalb nicht in
+      # den Quelltext, auch nicht als Beispiel. Eigene Namen (Domain o. ae.) lassen
+      # sich ueber die Repository-Variable PRIVATE_PATTERN ergaenzen - der Wert
+      # bleibt dann dort und steht nicht hier in der Datei.
+      - name: Keine privaten Adressen im Quelltext
+        shell: pwsh
+        run: |
+          $muster = @('192\.168\.\d', '10\.\d+\.\d+\.\d+', '172\.(1[6-9]|2\d|3[01])\.\d+\.\d+')
+          $eigen = '${{ vars.PRIVATE_PATTERN }}'
+          if ($eigen) { $muster += $eigen }
+          $treffer = git grep -nIE ($muster -join '|') -- . ':(exclude).github' ':(exclude)CHANGELOG.md'
+          if ($LASTEXITCODE -eq 0 -and $treffer) {
+            $treffer | ForEach-Object { Write-Host "  $_" }
+            throw 'Private Adressen im Quelltext gefunden - bitte durch neutrale Beispiele ersetzen.'
+          }
+          Write-Host 'Keine privaten Adressen gefunden.'
+
       - name: Inno Setup sicherstellen
         shell: pwsh
         run: |
@@ -104,6 +121,49 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           Set-Content -Path $notesFile -Value $notes -Encoding utf8
 
+          # Beschreibungsdatei fuer das Auto-Update. Sie nennt Version, Dateiname,
+          # Pruefsumme und eine kurze Notiz; die Clients holen sie unter
+          # .../releases/latest/download/update.json und finden so immer die neueste.
+          $exe = 'dist\VoicePTT-Setup.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $groesse = (Get-Item $exe).Length
+
+          # Aus dem CHANGELOG-Block eine Zeile machen: der erste Aufzaehlungspunkt
+          # samt seiner Fortsetzungszeilen, ohne Auszeichnungen. Ein Satz, der
+          # mitten im Wort abbricht, taugt nicht fuer eine Sprechblase.
+          $zeilen = $notes -split "`n"
+          $i = 0
+          while ($i -lt $zeilen.Count -and $zeilen[$i] -notmatch '^\s*[\*\-]\s+\S') { $i++ }
+          $teile = @()
+          if ($i -lt $zeilen.Count) {
+            $teile += ($zeilen[$i] -replace '^\s*[\*\-]\s+', '')
+            for ($j = $i + 1; $j -lt $zeilen.Count; $j++) {
+              if ($zeilen[$j] -match '^\s*$' -or $zeilen[$j] -match '^\s*[\*\-]\s+' -or $zeilen[$j] -match '^#') { break }
+              $teile += $zeilen[$j].Trim()
+            }
+          }
+          $kurz = (($teile -join ' ') -replace '\*\*', '' -replace '`', '').Trim()
+          if (-not $kurz) { $kurz = "Version $v" }
+          if ($kurz.Length -gt 200) {
+            $schnitt = $kurz.Substring(0, 197)
+            $luecke = $schnitt.LastIndexOf(' ')
+            if ($luecke -gt 120) { $schnitt = $schnitt.Substring(0, $luecke) }
+            $kurz = $schnitt.TrimEnd(',', ';', ':', '-') + '...'
+          }
+
+          $manifest = [ordered]@{
+            format    = 1
+            version   = $v
+            file      = 'VoicePTT-Setup.exe'
+            sha256    = $hash
+            size      = $groesse
+            published = (Get-Date -Format 'yyyy-MM-dd')
+            notes     = $kurz.Trim()
+          }
+          $updateFile = Join-Path $env:RUNNER_TEMP 'update.json'
+          $manifest | ConvertTo-Json | Set-Content -Path $updateFile -Encoding utf8
+          Write-Host "update.json: Version $v, $groesse Bytes, SHA-256 $($hash.Substring(0,16))..."
+
           gh release view $tag > $null 2>&1
           if ($LASTEXITCODE -ne 0) {
             Write-Host "Release $tag existiert noch nicht - wird angelegt."
@@ -112,6 +172,6 @@ jobs:
           } else {
             Write-Host "Release $tag existiert bereits - die Beschreibung bleibt unveraendert."
           }
-          gh release upload $tag dist\VoicePTT-Setup.exe --clobber
+          gh release upload $tag dist\VoicePTT-Setup.exe $updateFile --clobber
           if ($LASTEXITCODE -ne 0) { throw "Upload fehlgeschlagen." }
-          Write-Host "Installer haengt an Release $tag."
+          Write-Host "Installer und update.json haengen an Release $tag."

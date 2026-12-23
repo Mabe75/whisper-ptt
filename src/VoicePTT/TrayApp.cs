@@ -17,6 +17,18 @@ public sealed class TrayApp : ApplicationContext
     private Profile _running;
     private bool _busy;
 
+    // Aktualisierung
+    private readonly System.Windows.Forms.Timer _updateTimer = new();
+    private Updater.Release _update;
+    private string _updateFile;
+    private string _announced = "";
+    private bool _updateRunning;
+
+    // Zustand der Dienste - heute das Wichtigste am Menue: Ein toter Port soll
+    // sichtbar sein, nicht erst beim ersten Diktat auffallen.
+    private string _healthGateway = "wird geprüft...";
+    private string _healthLlm = "wird geprüft...";
+
     public TrayApp(AppConfig cfg)
     {
         _cfg = cfg;
@@ -64,6 +76,134 @@ public sealed class TrayApp : ApplicationContext
                       !string.IsNullOrWhiteSpace(p.PasteKeys) ||
                       !string.IsNullOrWhiteSpace(p.Newline))))
             Log.Write(p.ToString(), "-", TextInserter.Describe(_cfg, p));
+
+        StartBackgroundChecks();
+    }
+
+    // ---------------- Dienste und Aktualisierung ----------------
+
+    /// <summary>Beides laeuft bewusst verzoegert und im Hintergrund: Die Taste darf
+    /// nie auf das Netz warten.</summary>
+    private void StartBackgroundChecks()
+    {
+        var erst = new System.Windows.Forms.Timer { Interval = 2000 };
+        erst.Tick += (_, _) => { erst.Stop(); erst.Dispose(); _ = CheckHealthAsync(false); };
+        erst.Start();
+
+        if (!_cfg.UpdateEnabled)
+        {
+            Log.Write("Update: Suche ist abgeschaltet.");
+            return;
+        }
+
+        // Erster Lauf nach einer Minute, danach im eingestellten Abstand.
+        _updateTimer.Interval = 60_000;
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = Math.Max(1, _cfg.UpdateHours) * 3_600_000;
+            _ = CheckUpdateAsync(false);
+        };
+        _updateTimer.Start();
+    }
+
+    private async Task CheckHealthAsync(bool laut)
+    {
+        var gateway = Transcriber.PingAsync(_cfg);
+        var llm = _cfg.LlmConfigured ? LlmClient.PingAsync(_cfg.LlmUrl) : Task.FromResult("nicht konfiguriert");
+        await Task.WhenAll(gateway, llm).ConfigureAwait(true);
+
+        _healthGateway = Shorten(gateway.Result);
+        _healthLlm = Shorten(llm.Result);
+        Log.Write("Dienste geprüft. Gateway:", _healthGateway + ".", "LLM:", _healthLlm + ".");
+
+        var kaputt = !_healthGateway.StartsWith("Erreichbar") ||
+                     (_cfg.LlmConfigured && !_healthLlm.StartsWith("Erreichbar"));
+        if (kaputt) Warn("Gateway: " + _healthGateway + "\nLLM: " + _healthLlm);
+        else if (laut) Info("Gateway: " + _healthGateway + "\nLLM: " + _healthLlm);
+
+        static string Shorten(string s) => s.Length <= 90 ? s : s.Substring(0, 87) + "...";
+    }
+
+    private async Task CheckUpdateAsync(bool laut)
+    {
+        if (_updateRunning) return;
+        _updateRunning = true;
+        try
+        {
+            var release = await Updater.CheckAsync(_cfg).ConfigureAwait(true);
+            if (release == null)
+            {
+                if (laut) Info("Es liegt nichts Neueres bereit. Laufende Fassung: " + Updater.CurrentText + ".");
+                return;
+            }
+
+            if (!laut && string.Equals(release.VersionText, _cfg.UpdateSkip, StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Write("Update:", release.VersionText, "ist übersprungen.");
+                return;
+            }
+
+            var datei = await Updater.DownloadAsync(release).ConfigureAwait(true);
+            _update = release;
+            _updateFile = datei;
+
+            // Eine Sprechblase je Fassung, nicht bei jedem Suchlauf.
+            if (_announced != release.VersionText)
+            {
+                _announced = release.VersionText;
+                Info("Version " + release.VersionText + " liegt bereit." +
+                     (release.Notes.Length > 0 ? "\n" + FirstLine(release.Notes) : "") +
+                     "\nIm Tray-Menü installieren.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Update fehlgeschlagen:", ex.GetBaseException().Message);
+            if (laut) Warn("Update fehlgeschlagen: " + ex.GetBaseException().Message);
+        }
+        finally { _updateRunning = false; }
+    }
+
+    private void InstallUpdate()
+    {
+        if (_update == null || _updateFile == null) return;
+        if (_rec.IsRecording || _busy)
+        {
+            Warn("Gerade läuft eine Aufnahme. Bitte gleich noch einmal.");
+            return;
+        }
+        try
+        {
+            Log.Write("Update: installiere", _update.VersionText, "- das Setup startet das Programm neu.");
+            Updater.StartInstaller(_updateFile);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Update: Setup ließ sich nicht starten:", ex.GetBaseException().Message);
+            Warn("Setup ließ sich nicht starten: " + ex.GetBaseException().Message);
+        }
+    }
+
+    private void SkipUpdate()
+    {
+        if (_update == null) return;
+        _cfg.UpdateSkip = _update.VersionText;
+        _cfg.Save();
+        Log.Write("Update:", _update.VersionText, "wird nicht mehr angeboten.");
+        _update = null;
+        _updateFile = null;
+    }
+
+    private static string FirstLine(string s)
+    {
+        var i = s.IndexOf('\n');
+        var z = (i < 0 ? s : s.Substring(0, i)).Trim();
+        return z.Length <= 120 ? z : z.Substring(0, 117) + "...";
+    }
+
+    private void Info(string msg)
+    {
+        try { _icon.ShowBalloonTip(8000, "Voice Push-to-Talk", msg, ToolTipIcon.Info); } catch { }
     }
 
     /// <summary>Setup und Deinstallation können die laufende Instanz so sauber beenden.</summary>
@@ -234,6 +374,23 @@ public sealed class TrayApp : ApplicationContext
     {
         _menu.Items.Clear();
 
+        _menu.Items.Add(new ToolStripMenuItem("Voice Push-to-Talk " + Updater.CurrentText) { Enabled = false });
+        _menu.Items.Add(new ToolStripMenuItem("Gateway: " + _healthGateway) { Enabled = false });
+        _menu.Items.Add(new ToolStripMenuItem("LLM: " + _healthLlm) { Enabled = false });
+        _menu.Items.Add(new ToolStripSeparator());
+
+        if (_update != null && _updateFile != null)
+        {
+            var upd = new ToolStripMenuItem("Version " + _update.VersionText + " installieren", null,
+                                            (_, _) => InstallUpdate());
+            upd.Font = new Font(upd.Font, FontStyle.Bold);
+            if (_update.Notes.Length > 0) upd.ToolTipText = _update.Notes;
+            _menu.Items.Add(upd);
+            _menu.Items.Add(new ToolStripMenuItem("Version " + _update.VersionText + " überspringen", null,
+                                                  (_, _) => SkipUpdate()));
+            _menu.Items.Add(new ToolStripSeparator());
+        }
+
         var any = false;
         foreach (var p in _cfg.Profiles.Where(p => p.Active))
         {
@@ -274,6 +431,9 @@ public sealed class TrayApp : ApplicationContext
             if (!File.Exists(Paths.LogPath)) Log.Write("Protokoll geöffnet.");
             Paths.OpenInShell(Paths.LogPath);
         }));
+        _menu.Items.Add(new ToolStripMenuItem("Dienste prüfen", null, (_, _) => _ = CheckHealthAsync(true)));
+        if (_cfg.UpdateEnabled)
+            _menu.Items.Add(new ToolStripMenuItem("Nach Updates suchen", null, (_, _) => _ = CheckUpdateAsync(true)));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
     }
@@ -355,6 +515,8 @@ public sealed class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         try { _icon.Visible = false; } catch { }
+        _updateTimer.Stop();
+        _updateTimer.Dispose();
         _quitWait?.Unregister(null);
         _quitEvent?.Dispose();
         _hook.Dispose();

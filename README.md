@@ -45,6 +45,21 @@ eintragen und mit *Verbindung testen* prüfen — voreingestellt ist
 > Windows SmartScreen meldet sich beim ersten Start, weil der Installer nicht
 > signiert ist: *Weitere Informationen* → *Trotzdem ausführen*.
 
+### Aktualisierung
+
+Ab 2.2.0 hält das Programm selbst Ausschau: eine Minute nach dem Start und danach
+alle sechs Stunden fragt es beim Release nach einer `update.json`, vergleicht die
+Versionsnummer, lädt den Installer im Hintergrund und prüft dessen SHA-256-Summe.
+
+Installiert wird **nur auf Klick** — der Eintrag *Version x.y.z installieren* steht
+dann oben im Tray-Menü, und eine Sprechblase weist einmal je Fassung darauf hin.
+Das Setup beendet das Programm, tauscht es aus und startet es wieder; die
+Konfiguration bleibt unberührt. *Überspringen* blendet eine Fassung dauerhaft aus.
+
+Abschalten lässt sich das über `update_check: "off"` oder eine leere
+`update_urls`-Liste. Die Liste wird der Reihe nach gefragt, sodass sich ein eigener
+Spiegel im lokalen Netz vor GitHub hängen lässt, ohne das Programm zu ändern.
+
 ## Bedienung
 
 **Taste halten, sprechen, loslassen.** Welche Taste, entscheidet, was mit dem Diktat
@@ -126,6 +141,10 @@ Alles lässt sich im Einstellungsdialog ändern; die Datei liegt unter
 | `vocabulary` | `term`, `variants`, `confusions`, `active` |
 | `send_vocabulary_to_whisper` | Begriffe als `prompt` an Whisper (nur `endpoint_type: openai`) |
 | `log_prompts` | schreibt den fertigen Systemprompt ins Protokoll |
+| `update_urls` | Quellen für die Update-Beschreibung, der Reihe nach gefragt; leere Liste schaltet ab |
+| `update_check` | `notify` meldet neue Fassungen im Menü, `off` sucht nicht |
+| `update_hours` | Abstand zwischen zwei Suchläufen in Stunden (Vorgabe 6) |
+| `update_skip` | diese eine Fassung nicht mehr anbieten |
 
 ### Nachdenkende Modelle
 

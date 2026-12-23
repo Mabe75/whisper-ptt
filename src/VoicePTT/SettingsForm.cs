@@ -528,14 +528,14 @@ public sealed class SettingsForm : Form
         var url = _url.Text.Trim();
         if (!IsHttpUrl(url))
         {
-            Warn("Bitte eine vollständige Gateway-Adresse angeben, z. B. http://192.168.178.34:8055", _url);
+            Warn("Bitte eine vollständige Gateway-Adresse angeben, z. B. http://heimserver:8055", _url);
             return;
         }
 
         var llmUrl = _llmUrl.Text.Trim();
         if (llmUrl.Length > 0 && !IsHttpUrl(llmUrl))
         {
-            Warn("Bitte eine vollständige LLM-Adresse angeben, z. B. http://192.168.178.34:8082/v1", _llmUrl);
+            Warn("Bitte eine vollständige LLM-Adresse angeben, z. B. http://heimserver:8084/v1", _llmUrl);
             return;
         }
 

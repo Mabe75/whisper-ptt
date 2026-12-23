@@ -22,5 +22,10 @@
   "llm_timeout_seconds": 120,
   "llm_extra": {},
   "send_vocabulary_to_whisper": true,
-  "log_prompts": false
+  "log_prompts": false,
+
+  "update_urls": ["https://github.com/Mabe75/whisper-ptt/releases/latest/download/update.json"],
+  "update_check": "notify",
+  "update_hours": 6,
+  "update_skip": ""
 }

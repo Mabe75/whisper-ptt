@@ -3,6 +3,32 @@
 Das Format folgt lose [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 die Versionsnummern [SemVer](https://semver.org/lang/de/).
 
+## [2.2.0] – 2026-12-23
+
+### Neu
+
+* **Aktualisierung per Knopfdruck.** Das Programm sucht beim Start und danach alle sechs Stunden
+  nach einer neueren Fassung, lädt sie im Hintergrund und prüft die SHA-256-Prüfsumme. Erst auf
+  Klick im Tray-Menü wird installiert; das Setup startet das Programm danach selbst wieder. Je
+  Fassung erscheint genau eine Sprechblase, nicht bei jedem Suchlauf. Über *Überspringen* bleibt
+  eine Fassung dauerhaft unerwähnt.
+* **Mehrere Quellen möglich** (`update_urls`). Die Liste wird der Reihe nach gefragt; voreingestellt
+  ist das Release bei GitHub. Ein eigener Spiegel im Heimnetz lässt sich davorhängen, ohne dass am
+  Programm etwas geändert werden muss. Leere Liste oder `update_check: "off"` schaltet die Suche ab.
+* **Zustand der Dienste im Tray-Menü.** Oben stehen die laufende Version sowie die Erreichbarkeit
+  von Gateway und LLM. Geprüft wird zwei Sekunden nach dem Start und auf Wunsch über
+  *Dienste prüfen*; ist etwas nicht erreichbar, sagt das Programm es sofort, statt es erst beim
+  ersten Diktat auffallen zu lassen.
+
+### Geändert
+
+* **Der Modellname wird nicht mehr mitgeschickt, wenn `llm_model` leer ist.** Der Dienst liefert
+  dann, was gerade geladen ist – ein Modellwechsel macht damit keine Konfiguration mehr unbrauchbar.
+* Der Installer startet das Programm auch nach einem stillen Setup wieder. Vorher blieb es nach
+  einem Update einfach aus.
+* Beispieladressen in Quelltext und Anleitung nennen keine privaten Adressen mehr. Ein Schritt im
+  Release-Workflow bricht den Build ab, falls doch eine auftaucht.
+
 ## [2.1.4] – 2026-11-20
 
 ### Behoben

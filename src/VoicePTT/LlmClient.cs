@@ -25,7 +25,6 @@ public static class LlmClient
 
         var body = new JsonObject
         {
-            ["model"] = cfg.LlmModel,
             ["temperature"] = cfg.LlmTemperature,
             ["stream"] = false,
             ["messages"] = new JsonArray(
@@ -35,6 +34,11 @@ public static class LlmClient
             // ein Vielfaches und bringt bei Korrekturen nichts.
             ["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = profile.Thinking },
         };
+
+        // Ohne Modellnamen liefert der Dienst, was gerade geladen ist. Das ueberlebt
+        // jeden Modellwechsel - ein fest eingetragener Name tut das nicht.
+        if (!string.IsNullOrWhiteSpace(cfg.LlmModel)) body["model"] = cfg.LlmModel;
+
         MergeExtra(body, cfg.LlmExtra);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);

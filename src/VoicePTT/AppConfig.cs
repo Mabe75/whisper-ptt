@@ -40,7 +40,7 @@ public class AppConfig
 
     // ---- ab Version 2.1: Nachbearbeitung im Client ----
 
-    /// <summary>OpenAI-kompatibler Chat-Endpunkt, z. B. http://192.168.178.34:8082/v1</summary>
+    /// <summary>OpenAI-kompatibler Chat-Endpunkt, z. B. http://heimserver:8084/v1</summary>
     [JsonPropertyName("llm_url")] public string LlmUrl { get; set; } = "";
 
     [JsonPropertyName("llm_model")] public string LlmModel { get; set; } = "";
@@ -57,6 +57,26 @@ public class AppConfig
 
     /// <summary>Schreibt den fertigen Systemprompt ins Protokoll - hilft beim Feilen an den Anweisungen.</summary>
     [JsonPropertyName("log_prompts")] public bool LogPrompts { get; set; }
+
+    // ---- ab Version 2.2: Aktualisierung ----
+
+    /// <summary>Quellen fuer die Update-Beschreibung, der Reihe nach gefragt.
+    /// Bewusst eine Liste: ein eigener Spiegel im Heimnetz laesst sich davorhaengen,
+    /// ohne dass am Programm etwas geaendert werden muss. Leer schaltet die Suche ab.</summary>
+    [JsonPropertyName("update_urls")] public List<string> UpdateUrls { get; set; } = new() { Updater.DefaultUrl };
+
+    /// <summary>"notify" meldet neue Fassungen im Menue, "off" sucht gar nicht erst.</summary>
+    [JsonPropertyName("update_check")] public string UpdateCheck { get; set; } = "notify";
+
+    /// <summary>Abstand zwischen zwei Suchlaeufen in Stunden.</summary>
+    [JsonPropertyName("update_hours")] public int UpdateHours { get; set; } = 6;
+
+    /// <summary>Diese eine Fassung nicht mehr anbieten.</summary>
+    [JsonPropertyName("update_skip")] public string UpdateSkip { get; set; } = "";
+
+    [JsonIgnore] public bool UpdateEnabled =>
+        !string.Equals(UpdateCheck, "off", StringComparison.OrdinalIgnoreCase) &&
+        (UpdateUrls?.Count ?? 0) > 0;
 
     [JsonPropertyName("vocabulary")] public List<VocabularyEntry> Vocabulary { get; set; }
 
@@ -140,6 +160,21 @@ public class AppConfig
             Newline = "enter";
         }
         EndpointType = string.Equals(EndpointType, "openai", StringComparison.OrdinalIgnoreCase) ? "openai" : "gateway";
+
+        UpdateCheck = string.Equals(UpdateCheck, "off", StringComparison.OrdinalIgnoreCase) ? "off" : "notify";
+        if (UpdateHours < 1) UpdateHours = 1;
+        if (UpdateHours > 168) UpdateHours = 168;
+        UpdateUrls ??= new List<string>();
+        // Nur vollstaendige http(s)-Adressen; ein Tippfehler soll nicht jeden Start
+        // mit einem Fehlversuch belasten.
+        UpdateUrls.RemoveAll(u => !Uri.TryCreate((u ?? "").Trim(), UriKind.Absolute, out var p) ||
+                                  (p.Scheme != Uri.UriSchemeHttp && p.Scheme != Uri.UriSchemeHttps));
+        if (!string.IsNullOrWhiteSpace(UpdateSkip) && Updater.ParseVersion(UpdateSkip) == null)
+        {
+            Log.Write("update_skip \"" + UpdateSkip + "\" ist keine Versionsnummer, wird ignoriert.");
+            UpdateSkip = "";
+        }
+
         LlmExtra ??= new JsonObject();
         Vocabulary ??= VocabularyEntry.Defaults();
         Vocabulary.RemoveAll(v => v == null || string.IsNullOrWhiteSpace(v.Term));
