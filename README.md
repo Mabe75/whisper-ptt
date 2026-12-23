@@ -18,10 +18,13 @@ schickt und das Ergebnis dort einfügt, wo gerade der Cursor steht.
     Füllwörter. Das ist die angenehmste Variante, erfordert aber zusätzlich zum
     Whisper-Modell ein laufendes Sprachmodell und einen kleinen Dienst, der
     `POST /api/transcribe` anbietet und `{"text": "..."}` zurückgibt.
+  * **whisper.cpp unmittelbar** (`endpoint_type: whispercpp`, `POST /inference`) — ohne
+    Dienst dazwischen. Die Nachkorrektur übernimmt dann das in `llm_url` eingetragene
+    Sprachmodell. Das ist seit 2.3 der kürzeste Weg: ein Whisper-Server, ein Sprachmodell,
+    sonst nichts.
   * oder jeden **OpenAI-kompatiblen** Endpunkt (`endpoint_type: openai`,
-    `POST /v1/audio/transcriptions`) — etwa faster-whisper-server / Speaches,
-    whisper.cpp im Server-Modus oder LocalAI. Reine Transkription, keine
-    Korrektur, dafür in ein paar Minuten aufgesetzt.
+    `POST /v1/audio/transcriptions`) — etwa faster-whisper-server / Speaches oder LocalAI.
+    Reine Transkription, keine Korrektur, dafür in ein paar Minuten aufgesetzt.
 
 Beides darf auf demselben Rechner laufen wie der Client.
 
@@ -59,6 +62,20 @@ Konfiguration bleibt unberührt. *Überspringen* blendet eine Fassung dauerhaft 
 Abschalten lässt sich das über `update_check: "off"` oder eine leere
 `update_urls`-Liste. Die Liste wird der Reihe nach gefragt, sodass sich ein eigener
 Spiegel im lokalen Netz vor GitHub hängen lässt, ohne das Programm zu ändern.
+
+### Wenn ein Port wandert
+
+Wird auf dem Server ein anderes Modell geladen, ändert sich gern der Port – und die
+eingetragene Adresse zeigt ins Leere. Stehen unter `service_hosts` Rechner, sucht das
+Programm die Dienste dann selbst: erst ein Verbindungsversuch je Port, danach nur bei den
+offenen ein Fingerabdruck (`whisper.cpp` nennt sich im Seitentitel, ein Sprachmodell
+beantwortet eine Anfrage über ein Token). Gut zweihundert Adressen dauern rund fünf
+Sekunden.
+
+Eingetragen wird nur, was eindeutig ist. Ein Dienst, der antwortet, bleibt unberührt; wurde
+genau einer gefunden, übernimmt ihn das Programm und sagt es; bei mehreren entscheidest du
+über *Gefundene Dienste* im Tray-Menü. Von Hand anstoßen lässt sich die Suche dort über
+*Dienste suchen*.
 
 ## Bedienung
 
@@ -120,7 +137,7 @@ Alles lässt sich im Einstellungsdialog ändern; die Datei liegt unter
 | Feld | Bedeutung |
 |---|---|
 | `gateway_url` | Adresse des Whisper-Dienstes |
-| `endpoint_type` | `gateway` (eigener Dienst inkl. LLM-Korrektur) oder `openai` |
+| `endpoint_type` | `gateway` (eigener Dienst inkl. LLM-Korrektur), `whispercpp` (unmittelbar, `POST /inference`) oder `openai` |
 | `model` | nur bei `openai`: erwarteter Modellname |
 | `language` | z. B. `de`; leer = automatische Erkennung |
 | `hotkey` | Taste des alten Clients; ab 2.1 nur noch Spiegel des ersten Profils, damit eine parallel installierte Altfassung dieselbe Taste benutzt |
@@ -139,12 +156,17 @@ Alles lässt sich im Einstellungsdialog ändern; die Datei liegt unter
 | `llm_extra` | wird unverändert in den Request gemischt; ein Feld mit `null` entfernt einen vom Client gesetzten Schlüssel |
 | `profiles` | Taste, Name, `correction` (`llm`/`gateway`/`none`), Anweisung, `thinking`, `replacements`, `beep_hz`; dazu `insert_mode`, `paste_keys`, `newline` — leer heißt „wie allgemein" |
 | `vocabulary` | `term`, `variants`, `confusions`, `active` |
-| `send_vocabulary_to_whisper` | Begriffe als `prompt` an Whisper (nur `endpoint_type: openai`) |
+| `send_vocabulary_to_whisper` | Begriffe als `prompt` an Whisper (nicht bei `endpoint_type: gateway`) |
 | `log_prompts` | schreibt den fertigen Systemprompt ins Protokoll |
 | `update_urls` | Quellen für die Update-Beschreibung, der Reihe nach gefragt; leere Liste schaltet ab |
 | `update_check` | `notify` meldet neue Fassungen im Menü, `off` sucht nicht |
 | `update_hours` | Abstand zwischen zwei Suchläufen in Stunden (Vorgabe 6) |
 | `update_skip` | diese eine Fassung nicht mehr anbieten |
+| `service_hosts` | Rechner für die Dienstsuche, nur Namen oder Adressen ohne Port; leere Liste schaltet ab |
+| `scan_from`, `scan_to` | Portbereich der Suche (Vorgabe `8000`–`8100`, höchstens 1000 Ports) |
+| `auto_discover` | sucht selbsttätig, sobald ein eingetragener Dienst nicht mehr antwortet |
+| `whisper_models` | wählbare Modelldateien, Pfade **auf dem Server**; erscheinen bei `whispercpp` im Menü |
+| `whisper_model` | zuletzt geladene Modelldatei; das Programm schreibt sie selbst mit |
 
 ### Nachdenkende Modelle
 

@@ -3,6 +3,47 @@
 Das Format folgt lose [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 die Versionsnummern [SemVer](https://semver.org/lang/de/).
 
+## [2.3.0] – 2026-12-23
+
+### Neu
+
+* **Direktbetrieb ohne Gateway** (`endpoint_type: "whispercpp"`). Das Programm spricht
+  `whisper.cpp` unmittelbar über `POST /inference` an. Damit entfällt der Dienst dazwischen,
+  der bisher gepflegt werden musste. Die bisherigen Betriebsarten `gateway` und `openai`
+  bleiben unverändert erhalten – eine bestehende Installation ändert ihr Verhalten nicht.
+* **Zeilenumbrüche werden zusammengezogen.** `whisper.cpp` trennt seine Abschnitte durch
+  Umbrüche; unverändert eingefügt würde ein Diktat in einer Eingabemaske vorzeitig
+  abgeschickt. Außerhalb des Gateways wird der Text deshalb einzeilig geliefert.
+* **Dienstsuche** (`service_hosts`, `scan_from`, `scan_to`, `auto_discover`). Antwortet eine
+  eingetragene Adresse nicht mehr – etwa weil nach einem Modellwechsel der Port gewandert ist –,
+  sucht das Programm die Dienste selbst: erst ein Verbindungsversuch je Port, dann der
+  Fingerabdruck. 202 Adressen dauern rund fünf Sekunden. Nur Rechnernamen werden eingetragen,
+  keine Ports; gesucht wird im Hintergrund und nie vor einer Aufnahme.
+* **Eindeutigkeit vor Eigenmächtigkeit.** Was läuft, bleibt unangetastet. Eingetragen wird nur,
+  wenn genau ein Dienst gefunden wurde; bei mehreren entscheidet der Mensch über
+  *Gefundene Dienste* im Tray-Menü.
+* **Sprachausgabe wird nicht mehr für ein Sprachmodell gehalten.** Eine Modellliste allein
+  beweist nichts – der Dienst führt seine Stimmen genauso auf. Gezählt wird nur, wer eine
+  Anfrage über ein Token auch beantwortet.
+* **Whisper-Modell wechseln** (`whisper_models`, `whisper_model`). Über das Tray-Menü wird per
+  `POST /load` ein anderes Modell geladen, danach prüft eine Sekunde Stille, ob der Dienst noch
+  antwortet. Tut er es nicht, wird das vorherige Modell zurückgeholt. Welches Modell läuft,
+  schreibt das Programm selbst mit – `whisper.cpp` gibt darüber keine Auskunft.
+
+### Behoben
+
+* **Ein geleerter Modellname schaltete die Korrektur ab.** Seit 2.2.0 wird der Name nicht mehr
+  mitgeschickt, trotzdem galt das LLM ohne ihn als nicht eingerichtet – der Rohtext wurde
+  stillschweigend unkorrigiert eingefügt. Jetzt genügt die Adresse.
+
+### Geändert
+
+* Im Tray-Menü und im Einstellungsdialog heißt die Zeile je nach Betriebsart *Whisper* statt
+  *Gateway*. Die Erreichbarkeitsprüfung nennt nicht mehr nur den HTTP-Code, sondern den Dienst
+  samt Modell – ein Dienst am falschen Port fällt damit sofort auf.
+* Steht das Programm ohne Gateway und ohne LLM da, nennt das Protokoll beim Start die Profile,
+  deren Text dadurch roh bleibt.
+
 ## [2.2.0] – 2026-12-23
 
 ### Neu

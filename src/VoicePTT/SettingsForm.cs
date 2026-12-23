@@ -146,9 +146,16 @@ public sealed class SettingsForm : Form
             testLlm.Enabled = true;
         };
 
-        AddRow(grid, "Gateway-URL", WithButton(_url, testGateway));
+        AddRow(grid, "Whisper-Adresse", WithButton(_url, testGateway));
         AddRow(grid, "Endpunkt-Typ", _endpoint);
         AddRow(grid, "Whisper-Modell (nur openai)", _model);
+        AddRow(grid, "", new Label
+        {
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Text = "whisper.cpp spricht nur /inference: Adresse samt Port eintragen,\n" +
+                   "z. B. http://heimserver:8090. Das Modell wird dort geladen.",
+        });
         AddRow(grid, "Sprache (leer = automatisch)", _language);
         AddRow(grid, "", _whisperVocab);
         AddRow(grid, " ", new Label { Text = "", AutoSize = true });
@@ -424,10 +431,16 @@ public sealed class SettingsForm : Form
         _url.Text = _cfg.GatewayUrl;
         _endpoint.Items.AddRange(new object[]
         {
-            "gateway (eigener Dienst)",
-            "openai (OpenAI-kompatibler Whisper-Server)",
+            WhisperModes.Label(WhisperMode.Gateway),
+            WhisperModes.Label(WhisperMode.OpenAi),
+            WhisperModes.Label(WhisperMode.WhisperCpp),
         });
-        _endpoint.SelectedIndex = string.Equals(_cfg.EndpointType, "openai", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _endpoint.SelectedIndex = WhisperModes.Parse(_cfg.EndpointType) switch
+        {
+            WhisperMode.OpenAi => 1,
+            WhisperMode.WhisperCpp => 2,
+            _ => 0,
+        };
         _model.Text = _cfg.Model;
         _language.Text = _cfg.Language;
         _whisperVocab.Checked = _cfg.SendVocabularyToWhisper;
@@ -528,7 +541,7 @@ public sealed class SettingsForm : Form
         var url = _url.Text.Trim();
         if (!IsHttpUrl(url))
         {
-            Warn("Bitte eine vollständige Gateway-Adresse angeben, z. B. http://heimserver:8055", _url);
+            Warn("Bitte eine vollständige Whisper-Adresse angeben, z. B. http://heimserver:8055", _url);
             return;
         }
 
@@ -575,7 +588,12 @@ public sealed class SettingsForm : Form
         }
 
         _cfg.GatewayUrl = url.TrimEnd('/');
-        _cfg.EndpointType = _endpoint.SelectedIndex == 1 ? "openai" : "gateway";
+        _cfg.EndpointType = WhisperModes.Key(_endpoint.SelectedIndex switch
+        {
+            1 => WhisperMode.OpenAi,
+            2 => WhisperMode.WhisperCpp,
+            _ => WhisperMode.Gateway,
+        });
         _cfg.Model = _model.Text.Trim();
         _cfg.Language = _language.Text.Trim();
         _cfg.SendVocabularyToWhisper = _whisperVocab.Checked;

@@ -151,6 +151,10 @@ public sealed class Recorder : IDisposable
 
 public static class Wav
 {
+    /// <summary>Stille in Aufnahmelaenge - fuer die Pruefung, ob der Dienst antwortet.</summary>
+    public static byte[] Silence(TimeSpan dauer, int sampleRate = 16000) =>
+        Build(new byte[Math.Max(2, (int)(dauer.TotalSeconds * sampleRate) * 2)], sampleRate);
+
     public static byte[] Build(byte[] pcm16Mono, int sampleRate)
     {
         using var ms = new MemoryStream(pcm16Mono.Length + 44);

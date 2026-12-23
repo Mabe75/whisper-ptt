@@ -27,5 +27,12 @@
   "update_urls": ["https://github.com/Mabe75/whisper-ptt/releases/latest/download/update.json"],
   "update_check": "notify",
   "update_hours": 6,
-  "update_skip": ""
+  "update_skip": "",
+
+  "service_hosts": [],
+  "scan_from": 8000,
+  "scan_to": 8100,
+  "auto_discover": true,
+  "whisper_models": [],
+  "whisper_model": ""
 }

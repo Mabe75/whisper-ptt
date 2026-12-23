@@ -74,6 +74,25 @@ public class AppConfig
     /// <summary>Diese eine Fassung nicht mehr anbieten.</summary>
     [JsonPropertyName("update_skip")] public string UpdateSkip { get; set; } = "";
 
+    // --- 2.3: Dienstsuche ---------------------------------------------------
+    // Die Rechner bleiben, die Ports wandern beim Modellwechsel. Deshalb stehen
+    // hier nur die Namen; gefunden wird der Dienst am Fingerabdruck.
+
+    [JsonPropertyName("service_hosts")] public List<string> ServiceHosts { get; set; } = new();
+    [JsonPropertyName("scan_from")] public int ScanFrom { get; set; } = 8000;
+    [JsonPropertyName("scan_to")] public int ScanTo { get; set; } = 8100;
+    [JsonPropertyName("auto_discover")] public bool AutoDiscover { get; set; } = true;
+
+    /// <summary>Modelldateien, die per /load geladen werden koennen - Pfade auf dem Server.</summary>
+    [JsonPropertyName("whisper_models")] public List<string> WhisperModels { get; set; } = new();
+
+    /// <summary>Zuletzt geladene Modelldatei. whisper.cpp sagt von sich aus nicht, was
+    /// gerade geladen ist, also schreibt das Programm es selbst mit - und weiss dadurch
+    /// auch, wohin es nach einem misslungenen Wechsel zurueckkehren kann.</summary>
+    [JsonPropertyName("whisper_model")] public string WhisperModel { get; set; } = "";
+
+    [JsonIgnore] public bool CanDiscover => AutoDiscover && (ServiceHosts?.Count ?? 0) > 0;
+
     [JsonIgnore] public bool UpdateEnabled =>
         !string.Equals(UpdateCheck, "off", StringComparison.OrdinalIgnoreCase) &&
         (UpdateUrls?.Count ?? 0) > 0;
@@ -82,8 +101,10 @@ public class AppConfig
 
     [JsonPropertyName("profiles")] public List<Profile> Profiles { get; set; }
 
-    [JsonIgnore] public bool LlmConfigured =>
-        !string.IsNullOrWhiteSpace(LlmUrl) && !string.IsNullOrWhiteSpace(LlmModel);
+    /// <summary>Die Adresse genuegt. Der Modellname ist seit 2.2 freiwillig - ohne ihn
+    /// nimmt der Dienst, was gerade geladen ist. Wuerde er hier verlangt, schaltete ein
+    /// geleertes Feld stillschweigend die ganze Korrektur ab.</summary>
+    [JsonIgnore] public bool LlmConfigured => !string.IsNullOrWhiteSpace(LlmUrl);
 
     private static readonly JsonSerializerOptions Opts = new()
     {
@@ -159,7 +180,7 @@ public class AppConfig
                 Log.Write("newline \"" + Newline + "\" unbekannt, nutze enter.");
             Newline = "enter";
         }
-        EndpointType = string.Equals(EndpointType, "openai", StringComparison.OrdinalIgnoreCase) ? "openai" : "gateway";
+        EndpointType = WhisperModes.Key(WhisperModes.Parse(EndpointType));
 
         UpdateCheck = string.Equals(UpdateCheck, "off", StringComparison.OrdinalIgnoreCase) ? "off" : "notify";
         if (UpdateHours < 1) UpdateHours = 1;
@@ -169,6 +190,45 @@ public class AppConfig
         // mit einem Fehlversuch belasten.
         UpdateUrls.RemoveAll(u => !Uri.TryCreate((u ?? "").Trim(), UriKind.Absolute, out var p) ||
                                   (p.Scheme != Uri.UriSchemeHttp && p.Scheme != Uri.UriSchemeHttps));
+        ServiceHosts ??= new List<string>();
+        // Nur Rechnernamen, keine Adressen mit Schema oder Port: die setzt die Suche selbst.
+        for (var i = 0; i < ServiceHosts.Count; i++)
+        {
+            var h = (ServiceHosts[i] ?? "").Trim();
+            var s = h.IndexOf("://", StringComparison.Ordinal);
+            if (s >= 0) h = h.Substring(s + 3);
+            var p = h.IndexOf(':');
+            if (p >= 0) h = h.Substring(0, p);
+            ServiceHosts[i] = h.Trim('/');
+        }
+        ServiceHosts.RemoveAll(string.IsNullOrWhiteSpace);
+
+        if (ScanFrom < 1) ScanFrom = 1;
+        if (ScanTo > 65535) ScanTo = 65535;
+        if (ScanTo < ScanFrom) (ScanFrom, ScanTo) = (ScanTo, ScanFrom);
+        // Ein zu weiter Bereich macht aus der Suche einen Portscan ueber Minuten.
+        if (ScanTo - ScanFrom > 1000)
+        {
+            Log.Write("Suchbereich", ScanFrom + "-" + ScanTo, "ist zu weit, kuerze auf 1000 Ports.");
+            ScanTo = ScanFrom + 1000;
+        }
+
+        WhisperModels ??= new List<string>();
+        WhisperModels.RemoveAll(string.IsNullOrWhiteSpace);
+
+        // Im Direktbetrieb gibt es niemanden mehr, der statt des Clients korrigiert.
+        // Lieber beim Start sagen als im Diktat merken.
+        if (WhisperModes.Parse(EndpointType) != WhisperMode.Gateway && !LlmConfigured)
+        {
+            var betroffen = (Profiles ?? new List<Profile>())
+                .Where(p => p.Active && (p.UsesGatewayCorrection || p.UsesLlm))
+                .Select(p => p.Hotkey.ToUpperInvariant() + " \u00b7 " + p.Name)
+                .ToList();
+            if (betroffen.Count > 0)
+                Log.Write("Achtung: ohne Gateway und ohne LLM bleibt der Text roh bei",
+                          string.Join(", ", betroffen) + ".");
+        }
+
         if (!string.IsNullOrWhiteSpace(UpdateSkip) && Updater.ParseVersion(UpdateSkip) == null)
         {
             Log.Write("update_skip \"" + UpdateSkip + "\" ist keine Versionsnummer, wird ignoriert.");

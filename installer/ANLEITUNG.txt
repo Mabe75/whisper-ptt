@@ -102,10 +102,13 @@ Das Protokoll liegt unter
 
 Felder in config.json:
   gateway_url        Adresse des Whisper-Dienstes.
-  endpoint_type      "gateway" = eigener Dienst inkl. LLM-Korrektur (Standard)
-                     "openai"  = beliebiger Whisper-Server mit OpenAI-kompatibler
-                                 Schnittstelle (/v1/audio/transcriptions),
-                                 z. B. faster-whisper-server / Speaches.
+  endpoint_type      "gateway"    = eigener Dienst inkl. LLM-Korrektur (Standard)
+                     "whispercpp" = whisper.cpp unmittelbar (POST /inference),
+                                    ohne Dienst dazwischen; die Korrektur
+                                    uebernimmt dann llm_url.
+                     "openai"     = beliebiger Whisper-Server mit OpenAI-
+                                    kompatibler Schnittstelle
+                                    (/v1/audio/transcriptions).
   model              nur bei endpoint_type=openai: erwarteter Modellname.
   language           optional, z. B. "de"; leer = automatische Erkennung.
   hotkey             Taste des alten Clients. Ab 2.1 stehen die Tasten in
@@ -140,7 +143,7 @@ Felder in config.json:
   llm_timeout_seconds  Frist je Anfrage, Vorgabe 120.
   send_vocabulary_to_whisper
                      Begriffe als "prompt" an Whisper schicken
-                     (nur endpoint_type=openai).
+                     (nicht bei endpoint_type=gateway).
   llm_extra          wird unveraendert in die Anfrage gemischt (serverspezifische
                      Schalter); ein Feld mit null entfernt einen Schluessel.
   profiles           Taste, Name, correction (llm/gateway/none), Anweisung,
@@ -155,6 +158,15 @@ Felder in config.json:
                      gar nicht erst.
   update_hours       Abstand zwischen zwei Suchlaeufen in Stunden (6).
   update_skip        Diese eine Fassung nicht mehr anbieten.
+  service_hosts      Rechner fuer die Dienstsuche, nur Namen oder Adressen
+                     ohne Port. Leere Liste schaltet die Suche ab.
+  scan_from          Portbereich der Suche, Vorgabe 8000 bis 8100.
+  scan_to            Hoechstens 1000 Ports.
+  auto_discover      Sucht selbsttaetig, sobald ein eingetragener Dienst
+                     nicht mehr antwortet.
+  whisper_models     Waehlbare Modelldateien - Pfade AUF DEM SERVER. Sie
+                     erscheinen bei endpoint_type=whispercpp im Menue.
+  whisper_model      Zuletzt geladene Modelldatei; wird selbst mitgeschrieben.
 
 Nachbearbeitung durch das Sprachmodell
 --------------------------------------

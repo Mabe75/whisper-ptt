@@ -27,6 +27,8 @@ public sealed class TrayApp : ApplicationContext
     // Zustand der Dienste - heute das Wichtigste am Menue: Ein toter Port soll
     // sichtbar sein, nicht erst beim ersten Diktat auffallen.
     private string _healthGateway = "wird geprüft...";
+    private bool _searchRunning;
+    private List<ServiceFinder.Fund> _funde = new();
     private string _healthLlm = "wird geprüft...";
 
     public TrayApp(AppConfig cfg)
@@ -67,7 +69,9 @@ public sealed class TrayApp : ApplicationContext
 
         UpdateTooltip();
         Log.Write("Bereit. Gateway=" + _cfg.GatewayUrl, "Modus=" + _cfg.EndpointType,
-                  "LLM=" + (_cfg.LlmConfigured ? _cfg.LlmUrl + " (" + _cfg.LlmModel + ")" : "nicht konfiguriert"));
+                  "LLM=" + (_cfg.LlmConfigured
+                      ? _cfg.LlmUrl + (string.IsNullOrWhiteSpace(_cfg.LlmModel) ? "" : " (" + _cfg.LlmModel + ")")
+                      : "nicht konfiguriert"));
 
         // Nur die Profile nennen, die vom allgemeinen Einfuegeweg abweichen - sonst
         // steht bei jedem Start dieselbe Zeile vierfach im Protokoll.
@@ -116,12 +120,175 @@ public sealed class TrayApp : ApplicationContext
         _healthLlm = Shorten(llm.Result);
         Log.Write("Dienste geprüft. Gateway:", _healthGateway + ".", "LLM:", _healthLlm + ".");
 
-        var kaputt = !_healthGateway.StartsWith("Erreichbar") ||
-                     (_cfg.LlmConfigured && !_healthLlm.StartsWith("Erreichbar"));
-        if (kaputt) Warn("Gateway: " + _healthGateway + "\nLLM: " + _healthLlm);
-        else if (laut) Info("Gateway: " + _healthGateway + "\nLLM: " + _healthLlm);
+        var whisperWeg = !_healthGateway.StartsWith("Erreichbar");
+        var llmWeg = _cfg.LlmConfigured && !_healthLlm.StartsWith("Erreichbar");
+
+        // Antwortet etwas nicht, ist meist nur der Port gewandert. Erst suchen, dann klagen.
+        if ((whisperWeg || llmWeg) && _cfg.CanDiscover)
+        {
+            Log.Write("Dienst nicht erreichbar - starte Suche.");
+            if (await SucheUndUebernehmeAsync(laut).ConfigureAwait(true)) return;
+        }
+
+        if (whisperWeg || llmWeg) Warn(WhisperLabel + ": " + _healthGateway + "\nLLM: " + _healthLlm);
+        else if (laut) Info(WhisperLabel + ": " + _healthGateway + "\nLLM: " + _healthLlm);
 
         static string Shorten(string s) => s.Length <= 90 ? s : s.Substring(0, 87) + "...";
+    }
+
+    /// <summary>Wie die Whisper-Zeile im Menue heisst - je nach Betriebsart.</summary>
+    private string WhisperLabel =>
+        WhisperModes.Parse(_cfg.EndpointType) == WhisperMode.Gateway ? "Gateway" : "Whisper";
+
+    /// <summary>Sucht die Dienste. Eingetragen wird nur, was eindeutig ist: Was laeuft,
+    /// bleibt unangetastet, und bei mehreren Fundstuecken entscheidet der Mensch ueber
+    /// das Menue. Liefert true, wenn danach wieder alles erreichbar ist.</summary>
+    private async Task<bool> SucheUndUebernehmeAsync(bool laut)
+    {
+        if (_searchRunning) return false;
+        _searchRunning = true;
+        try
+        {
+            _funde = await ServiceFinder.ScanAsync(_cfg).ConfigureAwait(true);
+
+            var whisperLaeuft = _healthGateway.StartsWith("Erreichbar");
+            var llmLaeuft = !_cfg.LlmConfigured || _healthLlm.StartsWith("Erreichbar");
+
+            var eingetragen = new List<string>();
+            var mehrdeutig = new List<string>();
+
+            // Whisper: Direktbetrieb hat Vorrang, ein Gateway tut es auch.
+            if (!whisperLaeuft)
+            {
+                var w = _funde.Where(f => f.Kind == ServiceKind.WhisperCpp).ToList();
+                if (w.Count == 0) w = _funde.Where(f => f.Kind == ServiceKind.Gateway).ToList();
+                if (w.Count == 1) { UebernimmWhisper(w[0]); eingetragen.Add(w[0].ToString()); }
+                else if (w.Count > 1) mehrdeutig.Add(w.Count + " Whisper-Dienste");
+            }
+
+            if (!llmLaeuft)
+            {
+                var l = _funde.Where(f => f.Kind == ServiceKind.Llm).ToList();
+                if (l.Count == 1) { UebernimmLlm(l[0]); eingetragen.Add(l[0].ToString()); }
+                else if (l.Count > 1) mehrdeutig.Add(l.Count + " Sprachmodelle");
+            }
+
+            if (eingetragen.Count > 0)
+            {
+                _cfg.Save();
+                Log.Write("Suche: eingetragen -", string.Join(" und ", eingetragen) + ".");
+                Info("Neu gefunden und eingetragen:\n" + string.Join("\n", eingetragen));
+                await AktualisiereZustandAsync().ConfigureAwait(true);
+                return _healthGateway.StartsWith("Erreichbar") &&
+                       (!_cfg.LlmConfigured || _healthLlm.StartsWith("Erreichbar"));
+            }
+
+            if (mehrdeutig.Count > 0)
+            {
+                // Zwei gleichwertige Dienste: raten waere schlimmer als fragen.
+                Log.Write("Suche: mehrdeutig -", string.Join(", ", mehrdeutig) + ", nichts eingetragen.");
+                Warn("Gefunden: " + string.Join(" und ", mehrdeutig) + ".\n" +
+                     "Bitte im Menue unter \"Gefundene Dienste\" auswaehlen.");
+                return false;
+            }
+
+            Log.Write("Suche: nichts einzutragen.");
+            if (laut)
+                Info(_funde.Count == 0
+                    ? "Keine Dienste gefunden."
+                    : "Gefunden: " + string.Join(", ", _funde) + ".\nAm Eingetragenen aendert das nichts.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Write("Suche gescheitert:", ex.GetBaseException().Message);
+            if (laut) Warn("Die Suche ist gescheitert: " + ex.GetBaseException().Message);
+            return false;
+        }
+        finally
+        {
+            _searchRunning = false;
+        }
+    }
+
+    private void UebernimmWhisper(ServiceFinder.Fund f)
+    {
+        _cfg.GatewayUrl = f.Url;
+        _cfg.EndpointType = WhisperModes.Key(f.Kind == ServiceKind.WhisperCpp
+            ? WhisperMode.WhisperCpp : WhisperMode.Gateway);
+    }
+
+    private void UebernimmLlm(ServiceFinder.Fund f)
+    {
+        _cfg.LlmUrl = f.Url + "/v1";
+        // Welches Modell dort laeuft, sagt der Dienst beim Aufruf selbst.
+        _cfg.LlmModel = "";
+    }
+
+    /// <summary>Von Hand gewaehlter Dienst aus der Fundliste.</summary>
+    private async Task UebernimmUndPruefeAsync(ServiceFinder.Fund f)
+    {
+        if (f.Kind == ServiceKind.Llm) UebernimmLlm(f); else UebernimmWhisper(f);
+        _cfg.Save();
+        Log.Write("Von Hand eingetragen:", f.ToString() + ".");
+        await AktualisiereZustandAsync().ConfigureAwait(true);
+        Info(f + "\n" + (f.Kind == ServiceKind.Llm ? "LLM: " + _healthLlm : WhisperLabel + ": " + _healthGateway));
+    }
+
+    private async Task AktualisiereZustandAsync()
+    {
+        var w = Transcriber.PingAsync(_cfg);
+        var l = _cfg.LlmConfigured ? LlmClient.PingAsync(_cfg.LlmUrl) : Task.FromResult("nicht konfiguriert");
+        await Task.WhenAll(w, l).ConfigureAwait(true);
+        _healthGateway = w.Result;
+        _healthLlm = l.Result;
+    }
+
+    /// <summary>Modellwechsel im laufenden whisper.cpp, mit Pruefaufnahme als Netz:
+    /// antwortet der Dienst danach nicht, wird das alte Modell zurueckgeholt.</summary>
+    private async Task SwitchWhisperModelAsync(string pfad)
+    {
+        if (_rec.IsRecording || _busy)
+        {
+            Info("Erst die laufende Aufnahme beenden.");
+            return;
+        }
+
+        var altesModell = string.IsNullOrWhiteSpace(_cfg.WhisperModel) ? null : _cfg.WhisperModel;
+
+        Log.Write("Whisper-Modell wird gewechselt auf", pfad + ".");
+        Info("Lade " + Path.GetFileName(pfad) + " ...");
+
+        var fehler = await Transcriber.LoadModelAsync(_cfg.GatewayUrl, pfad).ConfigureAwait(true);
+        if (fehler.Length == 0) fehler = await Transcriber.TestAsync(_cfg).ConfigureAwait(true);
+
+        if (fehler.Length == 0)
+        {
+            _cfg.WhisperModel = pfad;
+            _cfg.Save();
+            _healthGateway = await ServiceProbe.DescribeAsync(_cfg.GatewayUrl).ConfigureAwait(true);
+            Log.Write("Whisper-Modell gewechselt:", Path.GetFileName(pfad) + ".");
+            Info("Modell gewechselt: " + Path.GetFileName(pfad));
+            return;
+        }
+
+        Log.Write("Modellwechsel gescheitert:", fehler);
+        if (altesModell == null)
+        {
+            Warn("Der Wechsel ist gescheitert: " + fehler +
+                 "\nWelches Modell vorher lief, ist nicht bekannt - bitte am Server nachsehen.");
+            return;
+        }
+
+        var zurueck = await Transcriber.LoadModelAsync(_cfg.GatewayUrl, altesModell).ConfigureAwait(true);
+        if (zurueck.Length != 0) _cfg.WhisperModel = "";   // Was laeuft, ist nun offen.
+        _healthGateway = await ServiceProbe.DescribeAsync(_cfg.GatewayUrl).ConfigureAwait(true);
+        Log.Write("Modellwechsel gescheitert, zurueck auf", Path.GetFileName(altesModell),
+                  zurueck.Length == 0 ? "- hat geklappt." : "- misslungen: " + zurueck);
+        Warn("Der Wechsel ist gescheitert: " + fehler + "\n" +
+             (zurueck.Length == 0
+                 ? "Das vorherige Modell laeuft wieder."
+                 : "Auch das Zurueckholen misslang: " + zurueck));
     }
 
     private async Task CheckUpdateAsync(bool laut)
@@ -375,7 +542,7 @@ public sealed class TrayApp : ApplicationContext
         _menu.Items.Clear();
 
         _menu.Items.Add(new ToolStripMenuItem("Voice Push-to-Talk " + Updater.CurrentText) { Enabled = false });
-        _menu.Items.Add(new ToolStripMenuItem("Gateway: " + _healthGateway) { Enabled = false });
+        _menu.Items.Add(new ToolStripMenuItem(WhisperLabel + ": " + _healthGateway) { Enabled = false });
         _menu.Items.Add(new ToolStripMenuItem("LLM: " + _healthLlm) { Enabled = false });
         _menu.Items.Add(new ToolStripSeparator());
 
@@ -407,6 +574,9 @@ public sealed class TrayApp : ApplicationContext
 
         _menu.Items.Add(MicMenu());
         _menu.Items.Add(VolumeMenu());
+        if (_cfg.WhisperModels.Count > 0 &&
+            WhisperModes.Parse(_cfg.EndpointType) == WhisperMode.WhisperCpp)
+            _menu.Items.Add(WhisperModelMenu());
 
         var passthrough = new ToolStripMenuItem("Taste an aktives Fenster weitergeben", null, (_, _) =>
         {
@@ -432,10 +602,45 @@ public sealed class TrayApp : ApplicationContext
             Paths.OpenInShell(Paths.LogPath);
         }));
         _menu.Items.Add(new ToolStripMenuItem("Dienste prüfen", null, (_, _) => _ = CheckHealthAsync(true)));
+        if (_cfg.CanDiscover)
+            _menu.Items.Add(new ToolStripMenuItem("Dienste suchen", null,
+                (_, _) => _ = SucheUndUebernehmeAsync(true)) { Enabled = !_searchRunning });
+        if (_funde.Count > 0) _menu.Items.Add(FundMenu());
         if (_cfg.UpdateEnabled)
             _menu.Items.Add(new ToolStripMenuItem("Nach Updates suchen", null, (_, _) => _ = CheckUpdateAsync(true)));
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
+    }
+
+    private ToolStripMenuItem FundMenu()
+    {
+        var root = new ToolStripMenuItem("Gefundene Dienste");
+        foreach (var f in _funde)
+        {
+            var fund = f;
+            var schon = fund.Kind == ServiceKind.Llm
+                ? string.Equals(fund.Url + "/v1", (_cfg.LlmUrl ?? "").TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+                : string.Equals(fund.Url, (_cfg.GatewayUrl ?? "").TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+            root.DropDownItems.Add(new ToolStripMenuItem(fund.ToString(), null,
+                (_, _) => _ = UebernimmUndPruefeAsync(fund)) { Checked = schon });
+        }
+        return root;
+    }
+
+    private ToolStripMenuItem WhisperModelMenu()
+    {
+        var root = new ToolStripMenuItem("Whisper-Modell");
+        foreach (var pfad in _cfg.WhisperModels)
+        {
+            var name = Path.GetFileName(pfad);
+            var p = pfad;
+            root.DropDownItems.Add(new ToolStripMenuItem(name, null, (_, _) => _ = SwitchWhisperModelAsync(p))
+            {
+                // whisper.cpp wird nicht gefragt - es antwortet darauf nicht.
+                Checked = string.Equals(pfad, _cfg.WhisperModel, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        return root;
     }
 
     private ToolStripMenuItem MicMenu()
