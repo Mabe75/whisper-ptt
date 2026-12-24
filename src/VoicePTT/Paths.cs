@@ -30,6 +30,11 @@ public static class Paths
         Directory.CreateDirectory(pfad);
     }
 
+    /// <summary>%LOCALAPPDATA%\VoicePTT\models - die Spracherkennungsmodelle fuer
+    /// unterwegs. Bewusst nicht im Programmverzeichnis: sie ueberleben so jede
+    /// Aktualisierung und muessen nicht erneut geladen werden.</summary>
+    public static string ModelDir => Path.Combine(LocalDir, "models");
+
     public static string ConfigPath => Path.Combine(DataDir, "config.json");
     public static string LogPath => Path.Combine(LocalDir, "client.log");
     public static string DefaultConfigPath => Path.Combine(AppDir, "config.default.json");

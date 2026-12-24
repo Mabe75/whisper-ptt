@@ -12,7 +12,7 @@
     <ApplicationIcon>voiceptt.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Beim Release-Build per -p:Version=x.y.z ueberschrieben (siehe build.ps1). -->
-    <Version>2.3.0</Version>
+    <Version>2.4.0</Version>
     <Product>Voice Push-to-Talk</Product>
     <Company>lokal</Company>
     <AssemblyTitle>Voice Push-to-Talk</AssemblyTitle>
@@ -21,10 +21,21 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <DebugType>none</DebugType>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Whisper.net zieht Microsoft.Bcl.AsyncInterfaces 11 nach, das fuer net8 nicht
+         freigegeben ist. Das Paket ist hier nur Beiwerk: net8 bringt IAsyncEnumerable
+         selbst mit, benutzt wird also die Laufzeit. Ein Downgrade verbietet NuGet
+         (NU1605), darum bleibt nur, die Rahmenwerkwarnung abzustellen. -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <!-- Lokale Spracherkennung fuer unterwegs: whisper.cpp im eigenen Prozess.
+         Runtime = CPU (2 MB), Runtime.Vulkan = GPU ueber AMD, Intel und NVIDIA
+         (39 MB roh, 4 MB im Installer). CUDA bewusst nicht: Vulkan deckt NVIDIA mit ab. -->
+    <PackageReference Include="Whisper.net" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.6" />
+    <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.6" />
   </ItemGroup>
 
   <ItemGroup>
@@ -35,5 +46,18 @@
     <!-- Vorlage fuer die erste Konfiguration; wird beim ersten Start nach %APPDATA% kopiert. -->
     <None Update="config.default.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Die Whisper-Laufzeitpakete legen ihre Dateien an der Architekturauswahl vorbei ab:
+       trotz "-r win-x64" landeten Linux-, ARM- und x86-Bibliotheken im Build und blaehten
+       ihn um ueber 120 MB auf. Hier bleibt nur, was dieser Rechner laden kann - also
+       runtimes\win-x64 und runtimes\vulkan\win-x64. -->
+  <Target Name="NurWinX64Laufzeiten" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish
+        Remove="@(ResolvedFileToPublish)"
+        Condition="$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').StartsWith('runtimes')) AND
+                   !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Contains('win-x64'))" />
+    </ItemGroup>
+  </Target>
 
 </Project>

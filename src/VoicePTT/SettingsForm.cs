@@ -153,7 +153,9 @@ public sealed class SettingsForm : Form
         {
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
-            Text = "whisper.cpp spricht nur /inference: Adresse samt Port eintragen,\n" +
+            Text = "\"local\" erkennt auf diesem Rechner, ohne Netz und ohne Korrektur - das Modell\n" +
+                   "dazu holt das Symbolmenü unter \"Erkennung hier\".\n" +
+                   "whisper.cpp spricht nur /inference: Adresse samt Port eintragen,\n" +
                    "z. B. http://heimserver:8090. Das Modell wird dort geladen.",
         });
         AddRow(grid, "Sprache (leer = automatisch)", _language);
@@ -434,11 +436,13 @@ public sealed class SettingsForm : Form
             WhisperModes.Label(WhisperMode.Gateway),
             WhisperModes.Label(WhisperMode.OpenAi),
             WhisperModes.Label(WhisperMode.WhisperCpp),
+            WhisperModes.Label(WhisperMode.Local),
         });
         _endpoint.SelectedIndex = WhisperModes.Parse(_cfg.EndpointType) switch
         {
             WhisperMode.OpenAi => 1,
             WhisperMode.WhisperCpp => 2,
+            WhisperMode.Local => 3,
             _ => 0,
         };
         _model.Text = _cfg.Model;
@@ -538,10 +542,19 @@ public sealed class SettingsForm : Form
 
     private void OnSave(object sender, EventArgs e)
     {
+        // Bei der Erkennung auf diesem Rechner gibt es keinen Dienst - die Adresse darf
+        // dann leer bleiben. Steht eine da, bleibt sie stehen: sie ist der Heimweg.
+        var lokal = _endpoint.SelectedIndex == 3;
         var url = _url.Text.Trim();
-        if (!IsHttpUrl(url))
+        if (!lokal && !IsHttpUrl(url))
         {
             Warn("Bitte eine vollständige Whisper-Adresse angeben, z. B. http://heimserver:8055", _url);
+            return;
+        }
+        if (lokal && url.Length > 0 && !IsHttpUrl(url))
+        {
+            Warn("Die Whisper-Adresse ist unbrauchbar. Entweder leeren oder berichtigen - " +
+                 "sie ist der Weg zurück, sobald das Heimnetz wieder da ist.", _url);
             return;
         }
 
@@ -592,6 +605,7 @@ public sealed class SettingsForm : Form
         {
             1 => WhisperMode.OpenAi,
             2 => WhisperMode.WhisperCpp,
+            3 => WhisperMode.Local,
             _ => WhisperMode.Gateway,
         });
         _cfg.Model = _model.Text.Trim();

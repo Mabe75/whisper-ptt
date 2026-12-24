@@ -16,6 +16,9 @@ public enum WhisperMode
 
     /// <summary>whisper.cpp im Servermodus: POST /inference. Kennt die OpenAI-Route nicht.</summary>
     WhisperCpp,
+
+    /// <summary>Auf diesem Rechner, ohne Netz. Fuer unterwegs; korrigiert wird nicht.</summary>
+    Local,
 }
 
 public static class WhisperModes
@@ -23,11 +26,13 @@ public static class WhisperModes
     public const string Gateway = "gateway";
     public const string OpenAi = "openai";
     public const string WhisperCpp = "whispercpp";
+    public const string Local = "local";
 
     public static WhisperMode Parse(string s) => (s ?? "").Trim().ToLowerInvariant() switch
     {
         OpenAi => WhisperMode.OpenAi,
         WhisperCpp or "whisper.cpp" or "inference" => WhisperMode.WhisperCpp,
+        Local or "lokal" or "offline" => WhisperMode.Local,
         _ => WhisperMode.Gateway,
     };
 
@@ -35,6 +40,7 @@ public static class WhisperModes
     {
         WhisperMode.OpenAi => OpenAi,
         WhisperMode.WhisperCpp => WhisperCpp,
+        WhisperMode.Local => Local,
         _ => Gateway,
     };
 
@@ -42,6 +48,7 @@ public static class WhisperModes
     {
         WhisperMode.OpenAi => "openai (OpenAI-kompatibler Whisper-Server)",
         WhisperMode.WhisperCpp => "whisper.cpp (direkt, ohne Gateway)",
+        WhisperMode.Local => "local (auf diesem Rechner, ohne Netz)",
         _ => "gateway (eigener Dienst)",
     };
 }
@@ -57,10 +64,19 @@ public static class Transcriber
 
     /// <param name="gatewayCorrection">Soll das Gateway selbst korrigieren? Übernimmt der Client
     /// die Nachbearbeitung, wird hier false gesetzt und der Rohtext angefordert.</param>
+    /// <param name="erzwungen">Setzt den eingestellten Modus ausser Kraft - damit der
+    /// Rueckfall auf diesen Rechner greifen kann, ohne die Konfiguration umzuschreiben:
+    /// die soll den Heimweg behalten.</param>
     public static async Task<string> TranscribeAsync(byte[] wav, AppConfig cfg, bool gatewayCorrection,
+                                                     WhisperMode? erzwungen = null,
                                                      CancellationToken ct = default)
     {
-        var mode = WhisperModes.Parse(cfg.EndpointType);
+        var mode = erzwungen ?? WhisperModes.Parse(cfg.EndpointType);
+
+        // Auf diesem Rechner laeuft nichts ueber HTTP.
+        if (mode == WhisperMode.Local)
+            return await LocalWhisper.TranscribeAsync(wav, cfg, ct).ConfigureAwait(false);
+
         var url = BuildUrl(cfg);
 
         using var form = new MultipartFormDataContent();
@@ -149,9 +165,12 @@ public static class Transcriber
     /// wirklich geladen und nicht nur angenommen worden.</summary>
     public static async Task<string> TestAsync(AppConfig cfg, CancellationToken ct = default)
     {
+        if (WhisperModes.Parse(cfg.EndpointType) == WhisperMode.Local)
+            return await LocalWhisper.TestAsync(cfg, ct).ConfigureAwait(false);
+
         try
         {
-            await TranscribeAsync(Wav.Silence(TimeSpan.FromSeconds(1)), cfg, false, ct).ConfigureAwait(false);
+            await TranscribeAsync(Wav.Silence(TimeSpan.FromSeconds(1)), cfg, false, null, ct).ConfigureAwait(false);
             return "";
         }
         catch (Exception ex)
@@ -169,6 +188,9 @@ public static class Transcriber
         var b = (cfg.GatewayUrl ?? "").Trim().TrimEnd('/');
         switch (WhisperModes.Parse(cfg.EndpointType))
         {
+            case WhisperMode.Local:
+                // Kein Dienst, keine Adresse. Wer hier landet, hat den Abzweig verpasst.
+                return "";
             case WhisperMode.OpenAi:
                 if (b.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) b = b.Substring(0, b.Length - 3);
                 return b + "/v1/audio/transcriptions";
@@ -203,6 +225,17 @@ public static class Transcriber
     /// <summary>Erreichbarkeitspruefung fuer Menue und Einstellungsdialog. Sagt nicht
     /// nur, ob etwas antwortet, sondern auch was - ein Dienst am falschen Port faellt
     /// damit sofort auf.</summary>
-    public static Task<string> PingAsync(AppConfig cfg) =>
-        ServiceProbe.DescribeAsync(cfg.GatewayUrl);
+    public static Task<string> PingAsync(AppConfig cfg)
+    {
+        if (WhisperModes.Parse(cfg.EndpointType) != WhisperMode.Local)
+            return ServiceProbe.DescribeAsync(cfg.GatewayUrl);
+
+        if (!cfg.LocalReady)
+            return Task.FromResult("Auf diesem Rechner - aber kein Modell vorhanden.");
+
+        // Vor dem ersten Laden steht noch nicht fest, welche Bibliothek greift.
+        return Task.FromResult(LocalWhisper.Ready
+            ? "Erreichbar: auf diesem Rechner, " + cfg.LocalModel + " \u00fcber " + LocalWhisper.Backend
+            : "Erreichbar: auf diesem Rechner, " + cfg.LocalModel);
+    }
 }

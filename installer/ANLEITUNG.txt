@@ -1,4 +1,4 @@
-Voice Push-to-Talk 2.1 - Anleitung
+Voice Push-to-Talk 2.4 - Anleitung
 ==================================
 
 Was ist das?
@@ -11,13 +11,18 @@ Voraussetzungen
 * Windows 10 oder 11, 64 Bit
 * Ein Mikrofon
 * Ein erreichbarer Whisper-Dienst (voreingestellt: http://127.0.0.1:8055)
+  ODER ein Modell fuer die Erkennung auf diesem Rechner (siehe unten)
 
-Wichtig: Die Spracherkennung steckt NICHT in diesem Programm. Es nimmt nur auf
-und schickt die Aufnahme an einen Whisper-Dienst - entweder an ein eigenes
-Gateway, das zusaetzlich ein LLM zur Nachkorrektur einsetzt, oder an einen
-beliebigen OpenAI-kompatiblen Whisper-Server. Laeuft kein solcher Dienst, gibt
-es auch keinen Text. Die Adresse steht unter "Einstellungen" und laesst sich
-dort mit "Verbindung testen" pruefen.
+Normalerweise nimmt das Programm nur auf und schickt die Aufnahme an einen
+Whisper-Dienst - entweder an ein eigenes Gateway, das zusaetzlich ein LLM zur
+Nachkorrektur einsetzt, oder an einen beliebigen OpenAI-kompatiblen Server.
+Die Adresse steht unter "Einstellungen" und laesst sich dort mit "Verbindung
+testen" pruefen.
+
+Seit 2.4 geht es zur Not auch ohne: ist kein Dienst erreichbar, erkennt das
+Programm selbst. Dazu braucht es einmalig ein Sprachmodell, das es auf Wunsch
+herunterlaedt - der Installer bringt es NICHT mit (es waere einige hundert
+Megabyte gross). Siehe "Unterwegs ohne Heimnetz".
 
 Python oder .NET muessen NICHT installiert sein - alles Noetige bringt der
 Installer mit; die Installation selbst kommt ohne Internet aus.
@@ -78,6 +83,37 @@ Tray-Symbol (Rechtsklick):
   * Einstellungen, Konfigurationsdatei, Protokoll
   * Beenden
 
+Unterwegs ohne Heimnetz
+-----------------------
+Antwortet kein Whisper-Dienst - im Zug, beim Kunden, ueberall ohne das eigene
+Netz -, erkennt das Programm selbst. Dafuer braucht es einmalig ein Modell:
+
+  Tray-Menue -> "Erkennung hier (ohne Netz)" -> "Modell holen"
+
+  Gross - wie zu Hause   548 MB  beste Erkennung, braucht eine Grafikkarte
+  Klein - fuer den       181 MB  merklich schwaecher, laeuft ueberall fluessig
+    Prozessor
+  Sehr klein - Notbehelf  56 MB  nur wenn Platz oder Leitung knapp sind
+
+Die Modelle liegen in %LOCALAPPDATA%\VoicePTT\models und bleiben dort auch
+ueber Aktualisierungen hinweg.
+
+Umgeschaltet wird von selbst: findet das Programm keinen Dienst mehr, prueft es
+die Erkennung hier mit einer Sekunde Stille und stellt erst danach um.
+Antwortet der Dienst wieder, geht es zurueck ins Netz. Die eingetragene Adresse
+bleibt dabei stehen - sie ist der Weg zurueck. Zum Ausprobieren gibt es im
+selben Menue "Jetzt hier erkennen".
+
+Welche Grafikkarte verbaut ist, muss man nicht wissen. Voreingestellt ist
+Vulkan mit dem Prozessor als Netz darunter, und Vulkan laeuft auf AMD, Intel
+und NVIDIA gleichermassen. Ohne brauchbare Grafikkarte ist das kleine Modell
+die bessere Wahl: das grosse braucht auf dem Prozessor allein etwa so lange,
+wie das Sprechen selbst gedauert hat.
+
+WICHTIG: Unterwegs entfaellt die Korrektur durch das Sprachmodell - das steht
+ja ebenfalls zu Hause. F9 fuegt dann den Rohtext ein, statt gar nichts zu
+liefern.
+
 Spezialwoerter (Registerkarte "Vokabular")
 ------------------------------------------
 Whisper hoert "Claude" gern als "Cloud" und "Qwen" als "kwen". Dagegen gibt es
@@ -109,6 +145,9 @@ Felder in config.json:
                      "openai"     = beliebiger Whisper-Server mit OpenAI-
                                     kompatibler Schnittstelle
                                     (/v1/audio/transcriptions).
+                     "local"      = auf diesem Rechner, ohne Netz. Dann wird
+                                    keine Adresse gebraucht und nicht
+                                    korrigiert.
   model              nur bei endpoint_type=openai: erwarteter Modellname.
   language           optional, z. B. "de"; leer = automatische Erkennung.
   hotkey             Taste des alten Clients. Ab 2.1 stehen die Tasten in
@@ -167,6 +206,15 @@ Felder in config.json:
   whisper_models     Waehlbare Modelldateien - Pfade AUF DEM SERVER. Sie
                      erscheinen bei endpoint_type=whispercpp im Menue.
   whisper_model      Zuletzt geladene Modelldatei; wird selbst mitgeschrieben.
+  local_model        Modell fuer die Erkennung auf diesem Rechner - nur der
+                     Dateiname, gesucht wird in
+                     %LOCALAPPDATA%\VoicePTT\models. Leer = keines.
+  local_backend      "auto" (erst Vulkan, dann Prozessor), "vulkan" oder
+                     "cpu". Eine Aenderung wirkt erst nach einem Neustart:
+                     die Bibliothek wird je Programmlauf nur einmal gewaehlt.
+  local_fallback     Bei unerreichbarem Dienst selbsttaetig hierher
+                     umschalten - und zurueck, sobald er wieder antwortet.
+  local_threads      Rechenkerne fuer den Prozessorbetrieb, 0 waehlt selbst.
 
 Nachbearbeitung durch das Sprachmodell
 --------------------------------------
@@ -203,4 +251,12 @@ Taste reagiert nicht
 Falsches Mikrofon
   Tray-Menue -> Mikrofon. "Standard (automatisch)" nutzt das Windows-Standardgeraet.
 Dienst nicht erreichbar
-  Einstellungen -> "Verbindung testen".
+  Einstellungen -> "Verbindung testen". Liegt ein Modell fuer die Erkennung
+  auf diesem Rechner bereit, schaltet das Programm von selbst dorthin um.
+Erkennung hier geht nicht
+  Protokoll oeffnen. Steht dort, dass die Bibliothek nicht geladen werden
+  konnte, hilft local_backend = "cpu": dann wird die Grafikkarte nicht
+  angefasst. Sehr alte Prozessoren ohne AVX2 werden nicht unterstuetzt.
+Diktat dauert unterwegs lange
+  Das grosse Modell ohne Grafikkarte ist zaeh. Tray-Menue -> "Erkennung hier"
+  -> das kleine Modell holen und auswaehlen.

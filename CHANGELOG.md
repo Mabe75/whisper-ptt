@@ -3,6 +3,61 @@
 Das Format folgt lose [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 die Versionsnummern [SemVer](https://semver.org/lang/de/).
 
+## [2.4.0] – 2026-12-24
+
+### Neu
+
+* **Spracherkennung auf diesem Rechner** (`endpoint_type: "local"`). Ist kein Whisper-Dienst
+  erreichbar – etwa unterwegs mit dem Laptop –, erkennt das Programm selbst, ohne Netz.
+  `whisper.cpp` läuft dabei im eigenen Prozess (Whisper.net). Die Korrektur durch das
+  Sprachmodell entfällt dort: unterwegs kommt der Rohtext, korrigiert wird wieder zu Hause.
+  Besser roh als gar nichts.
+* **Umschalten geschieht von selbst** (`local_fallback`). Findet die Dienstsuche aus 2.3
+  nichts mehr, prüft das Programm die Erkennung hier mit einer Sekunde Stille und schaltet
+  erst danach um – sonst fände man beim nächsten Diktat heraus, dass die Bibliothek gar
+  nicht zum Rechner passt. Antwortet der Dienst wieder, geht es zurück ins Netz und das
+  Modell wird aus dem Speicher geworfen. Die Konfiguration behält dabei den Heimweg:
+  umgeschaltet wird nur zur Laufzeit.
+* **Grafikkarte oder Prozessor, automatisch** (`local_backend`). Voreingestellt ist `auto`:
+  erst Vulkan, dann der Prozessor. Vulkan bedient AMD, Intel und NVIDIA gleichermaßen –
+  welche Karte verbaut ist, muss niemand wissen. CUDA ist bewusst nicht dabei: es kann nur
+  NVIDIA und wöge ein Vielfaches. `vulkan` oder `cpu` erzwingen den Weg; eine Änderung
+  wirkt erst nach einem Neustart, weil die Bibliothek je Lauf nur einmal gewählt wird.
+* **Modelle holt das Tray-Menü** unter *Erkennung hier*. Sie liegen in
+  `%LOCALAPPDATA%\VoicePTT\models` und überleben damit jede Aktualisierung. Zur Wahl stehen
+  das große `large-v3-turbo-q5_0` (548 MB), das kleine `small-q5_1` (181 MB) und
+  `base-q5_1` (56 MB). Ein abgebrochener Download hinterlässt keine unbrauchbare Datei.
+
+### Gemessen
+
+An 32 Sekunden deutscher Sprache, auf einer Radeon RX 9070 XT und einem Ryzen 7 9800X3D:
+
+| Weg | Zeit | Wortfehler |
+|---|---|---|
+| Heimserver, `large-v3-turbo` voll (1549 MB) | – | 14,1 % |
+| hier, `large-v3-turbo-q5_0` über Vulkan | **0,99 s** | **14,1 %** |
+| hier, `large-v3-turbo-q5_0` auf dem Prozessor | 24,3 s | 14,1 % |
+| hier, `small-q5_1` über Vulkan | 3,0 s | 15,5 % |
+| hier, `small-q5_1` auf dem Prozessor | 5,1 s | 15,5 % |
+
+Das quantisierte Modell macht Wort für Wort dieselben Fehler wie das volle auf dem
+Heimserver – unterwegs also dieselbe Erkennung. Ohne Grafikkarte ist das große Modell
+allerdings kaum schneller als das Sprechen selbst; dafür gibt es das kleine.
+
+### Geändert
+
+* Der Installer wächst von 48,6 MB auf **50,4 MB** – die Vulkan-Bibliothek ist roh
+  38,7 MB groß, besteht aber fast nur aus Shader-Code und lässt sich entsprechend
+  packen. Die Sprachmodelle sind nicht enthalten.
+* Beim Veröffentlichen werden fremde Architekturen ausgesondert. Die Whisper-Pakete
+  legen ihre Dateien an der Architekturauswahl vorbei ab: trotz `-r win-x64` landeten
+  Linux-, ARM- und x86-Bibliotheken im Build und blähten ihn um über 120 MB auf.
+* Die Whisper-Adresse darf bei `local` leer bleiben. Steht eine da, bleibt sie stehen –
+  sie ist der Weg zurück.
+* Im Diktat wird das Sprachmodell übersprungen, wenn es bei der letzten Prüfung nicht
+  erreichbar war und gerade hier erkannt wird. Sonst würde vor jedem eingefügten Satz
+  ein Zeitablauf abgewartet.
+
 ## [2.3.0] – 2026-12-23
 
 ### Neu

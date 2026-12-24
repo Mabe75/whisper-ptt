@@ -32,6 +32,8 @@ Beides darf auf demselben Rechner laufen wie der Client.
 
 * **Keine Abhängigkeiten auf dem Client-Rechner** — weder Python noch .NET. Die
   Laufzeit steckt im Installer, bei der Installation wird nichts nachgeladen.
+* **Läuft auch ohne Heimnetz** – ist kein Whisper-Dienst erreichbar, erkennt das Programm
+  selbst, auf Grafikkarte oder Prozessor. Unterwegs ohne Korrektur, dafür überhaupt.
 * **Installation ohne Adminrechte**, pro Benutzer, mit sauberer Deinstallation.
 * **Einfügen wahlweise** per Strg+V oder zeichenweisem Tippen, Zwischenablage
   wird danach wiederhergestellt.
@@ -76,6 +78,34 @@ Eingetragen wird nur, was eindeutig ist. Ein Dienst, der antwortet, bleibt unber
 genau einer gefunden, übernimmt ihn das Programm und sagt es; bei mehreren entscheidest du
 über *Gefundene Dienste* im Tray-Menü. Von Hand anstoßen lässt sich die Suche dort über
 *Dienste suchen*.
+
+### Unterwegs ohne Heimnetz
+
+Antwortet gar kein Dienst mehr – im Zug, im Büro, überall ohne das eigene Netz –, erkennt
+das Programm selbst. Dafür braucht es einmalig ein Modell: im Tray-Menü unter
+*Erkennung hier (ohne Netz)* → *Modell holen*. Es landet in
+`%LOCALAPPDATA%\VoicePTT\models` und bleibt dort auch über Aktualisierungen hinweg.
+
+| Modell | Größe | wofür |
+|---|---|---|
+| `large-v3-turbo-q5_0` | 548 MB | beste Erkennung, braucht eine Grafikkarte |
+| `small-q5_1` | 181 MB | merklich schwächer, läuft überall flüssig |
+| `base-q5_1` | 56 MB | Notbehelf |
+
+Das Umschalten geschieht von selbst: findet die Dienstsuche nichts, prüft das Programm die
+Erkennung hier mit einer Sekunde Stille und schaltet erst danach um. Antwortet der Dienst
+wieder, geht es zurück ins Netz – die eingetragene Adresse bleibt dafür stehen. Zum
+Ausprobieren gibt es im selben Menü *Jetzt hier erkennen*.
+
+**Die Korrektur entfällt unterwegs.** Das Sprachmodell steht ja ebenfalls zu Hause; F9 fügt
+dann den Rohtext ein, statt gar nichts zu liefern. Ist das Sprachmodell bei der letzten
+Prüfung nicht erreichbar gewesen, wird es gar nicht erst gefragt – sonst wäre vor jedem
+Satz ein Zeitablauf abzuwarten.
+
+Welche Grafikkarte verbaut ist, muss niemand wissen: voreingestellt ist Vulkan mit dem
+Prozessor als Netz darunter, und Vulkan bedient AMD, Intel und NVIDIA gleichermaßen. Auf
+einer Radeon RX 9070 XT braucht das große Modell für 32 Sekunden Sprache eine Sekunde, auf
+dem Prozessor allein 24 – ohne Grafikkarte ist also das kleine die bessere Wahl.
 
 ## Bedienung
 
@@ -137,7 +167,7 @@ Alles lässt sich im Einstellungsdialog ändern; die Datei liegt unter
 | Feld | Bedeutung |
 |---|---|
 | `gateway_url` | Adresse des Whisper-Dienstes |
-| `endpoint_type` | `gateway` (eigener Dienst inkl. LLM-Korrektur), `whispercpp` (unmittelbar, `POST /inference`) oder `openai` |
+| `endpoint_type` | `gateway` (eigener Dienst inkl. LLM-Korrektur), `whispercpp` (unmittelbar, `POST /inference`), `openai` oder `local` (auf diesem Rechner, ohne Netz) |
 | `model` | nur bei `openai`: erwarteter Modellname |
 | `language` | z. B. `de`; leer = automatische Erkennung |
 | `hotkey` | Taste des alten Clients; ab 2.1 nur noch Spiegel des ersten Profils, damit eine parallel installierte Altfassung dieselbe Taste benutzt |
@@ -167,6 +197,10 @@ Alles lässt sich im Einstellungsdialog ändern; die Datei liegt unter
 | `auto_discover` | sucht selbsttätig, sobald ein eingetragener Dienst nicht mehr antwortet |
 | `whisper_models` | wählbare Modelldateien, Pfade **auf dem Server**; erscheinen bei `whispercpp` im Menü |
 | `whisper_model` | zuletzt geladene Modelldatei; das Programm schreibt sie selbst mit |
+| `local_model` | Modell für die Erkennung hier, Dateiname in `%LOCALAPPDATA%\VoicePTT\models`; leer = keines |
+| `local_backend` | `auto` (erst Vulkan, dann Prozessor), `vulkan` oder `cpu`; wirkt erst nach einem Neustart |
+| `local_fallback` | bei unerreichbarem Dienst selbsttätig hierher umschalten und zurück |
+| `local_threads` | Rechenkerne für den Prozessorbetrieb, `0` wählt selbst |
 
 ### Nachdenkende Modelle
 

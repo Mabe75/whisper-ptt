@@ -206,6 +206,68 @@ Pruefe("verdrehter Bereich wird getauscht", c2.ScanFrom == 8000 && c2.ScanTo == 
 var c3 = new AppConfig { ScanFrom = 1, ScanTo = 65535 }.Sanitized();
 Pruefe("zu weiter Bereich wird gekuerzt", c3.ScanTo - c3.ScanFrom == 1000, c3.ScanFrom + "-" + c3.ScanTo);
 
+// ---------------- Erkennung auf diesem Rechner (2.4) ----------------
+
+Console.WriteLine();
+Console.WriteLine("Erkennung auf diesem Rechner:");
+
+Pruefe("local -> keine Adresse",
+       Transcriber.BuildUrl(Cfg("http://h:8090", "local")) == "",
+       "\"" + Transcriber.BuildUrl(Cfg("http://h:8090", "local")) + "\"");
+Pruefe("\"local\" wird erkannt", WhisperModes.Parse("local") == WhisperMode.Local);
+Pruefe("\"lokal\" wird erkannt", WhisperModes.Parse("lokal") == WhisperMode.Local);
+Pruefe("\"offline\" wird erkannt", WhisperModes.Parse("offline") == WhisperMode.Local);
+Pruefe("Schluessel heisst local", WhisperModes.Key(WhisperMode.Local) == "local");
+
+var l1 = new AppConfig { EndpointType = "Lokal" }.Sanitized();
+Pruefe("endpoint_type \"Lokal\" wird zu \"local\"", l1.EndpointType == "local", l1.EndpointType);
+
+var l2 = new AppConfig { LocalBackend = "quatsch" }.Sanitized();
+Pruefe("unbekanntes Backend faellt auf auto zurueck", l2.LocalBackend == "auto", l2.LocalBackend);
+var l3 = new AppConfig { LocalBackend = " VULKAN " }.Sanitized();
+Pruefe("Backend wird normiert", l3.LocalBackend == "vulkan", l3.LocalBackend);
+var l4 = new AppConfig { LocalBackend = "" }.Sanitized();
+Pruefe("leeres Backend wird auto", l4.LocalBackend == "auto", l4.LocalBackend);
+
+var l5 = new AppConfig { LocalModel = @"C:\irgendwo\ggml-small-q5_1.bin" }.Sanitized();
+Pruefe("vom Modell bleibt nur der Dateiname", l5.LocalModel == "ggml-small-q5_1.bin", l5.LocalModel);
+
+var l6 = new AppConfig { LocalThreads = -5 }.Sanitized();
+var l7 = new AppConfig { LocalThreads = 999 }.Sanitized();
+Pruefe("unsinnige Kernzahl wird 0 (waehlt selbst)", l6.LocalThreads == 0 && l7.LocalThreads == 0);
+
+// Ohne Datei hilft der beste Rueckfall nichts - genau das muss LocalReady merken.
+Pruefe("ohne Eintrag nicht bereit", !new AppConfig { LocalModel = "" }.LocalReady);
+Pruefe("Eintrag ohne Datei macht nicht bereit",
+       !new AppConfig { LocalModel = "gibtsnicht.bin" }.LocalReady);
+
+Directory.CreateDirectory(Paths.ModelDir);
+var schein = Path.Combine(Paths.ModelDir, "ggml-small-q5_1.bin");
+File.WriteAllText(schein, "kein echtes Modell, nur fuer diese Pruefung");
+Pruefe("Eintrag mit Datei macht bereit",
+       new AppConfig { LocalModel = "ggml-small-q5_1.bin" }.LocalReady);
+Pruefe("Installed() findet die Datei",
+       LocalWhisper.Installed().Contains("ggml-small-q5_1.bin"),
+       string.Join("|", LocalWhisper.Installed()));
+Pruefe("Modellordner liegt unter LocalDir",
+       Paths.ModelDir.StartsWith(Paths.LocalDir), Paths.ModelDir);
+
+Pruefe("Katalog kennt das grosse Modell",
+       ModelStore.Find("ggml-large-v3-turbo-q5_0.bin") != null);
+Pruefe("Katalog ist bei unbekanntem Namen still",
+       ModelStore.Find("ggml-phantasie.bin") == null);
+Pruefe("mit Grafikkarte wird das grosse vorgeschlagen",
+       ModelStore.Suggested(true).File == "ggml-large-v3-turbo-q5_0.bin",
+       ModelStore.Suggested(true).File);
+Pruefe("ohne Grafikkarte das kleine",
+       ModelStore.Suggested(false).File == "ggml-small-q5_1.bin",
+       ModelStore.Suggested(false).File);
+Pruefe("Groessenangabe ist lesbar",
+       ModelStore.Find("ggml-small-q5_1.bin").SizeText == "181 MB",
+       ModelStore.Find("ggml-small-q5_1.bin").SizeText);
+Pruefe("Modell loeschen raeumt die Datei weg",
+       ModelStore.Remove("ggml-small-q5_1.bin") == "" && !File.Exists(schein));
+
 try { Directory.Delete(Paths.LocalDir, true); } catch { }
 
 Console.WriteLine(fehler == 0 ? "OK: alle Pruefungen bestanden." : "FEHLER: " + fehler + " Pruefung(en) gescheitert.");

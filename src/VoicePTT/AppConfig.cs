@@ -93,6 +93,30 @@ public class AppConfig
 
     [JsonIgnore] public bool CanDiscover => AutoDiscover && (ServiceHosts?.Count ?? 0) > 0;
 
+    // --- 2.4: Spracherkennung auf diesem Rechner ----------------------------
+    // Fuer unterwegs. Das Sprachmodell bleibt dabei aussen vor - korrigiert wird
+    // nur zu Hause, unterwegs kommt der Rohtext. Besser roh als gar nichts.
+
+    /// <summary>Dateiname des Modells in %LOCALAPPDATA%\VoicePTT\models, z. B.
+    /// "ggml-large-v3-turbo-q5_0.bin". Leer heisst: keines geladen, kein Rueckfall moeglich.</summary>
+    [JsonPropertyName("local_model")] public string LocalModel { get; set; } = "";
+
+    /// <summary>"auto" nimmt die Grafikkarte, wenn eine taugt, sonst den Prozessor.
+    /// "vulkan" erzwingt die Grafikkarte, "cpu" den Prozessor. Eine Aenderung wirkt
+    /// erst nach einem Neustart: die Bibliothek laesst sich je Lauf nur einmal waehlen.</summary>
+    [JsonPropertyName("local_backend")] public string LocalBackend { get; set; } = "auto";
+
+    /// <summary>Bei unerreichbarem Whisper-Dienst von selbst auf diesen Rechner
+    /// umschalten - und zurueck, sobald der Dienst wieder antwortet.</summary>
+    [JsonPropertyName("local_fallback")] public bool LocalFallback { get; set; } = true;
+
+    /// <summary>Rechenkerne fuer den Prozessorbetrieb. 0 waehlt selbst.</summary>
+    [JsonPropertyName("local_threads")] public int LocalThreads { get; set; }
+
+    /// <summary>Liegt das Modell wirklich da? Ohne Datei hilft der beste Rueckfall nichts.</summary>
+    [JsonIgnore] public bool LocalReady =>
+        !string.IsNullOrWhiteSpace(LocalModel) && File.Exists(Path.Combine(Paths.ModelDir, LocalModel));
+
     [JsonIgnore] public bool UpdateEnabled =>
         !string.Equals(UpdateCheck, "off", StringComparison.OrdinalIgnoreCase) &&
         (UpdateUrls?.Count ?? 0) > 0;
@@ -234,6 +258,25 @@ public class AppConfig
             Log.Write("update_skip \"" + UpdateSkip + "\" ist keine Versionsnummer, wird ignoriert.");
             UpdateSkip = "";
         }
+
+        var backend = (LocalBackend ?? "").Trim().ToLowerInvariant();
+        if (backend is not ("auto" or "vulkan" or "cpu"))
+        {
+            if (backend.Length > 0)
+                Log.Write("local_backend \"" + LocalBackend + "\" ist unbekannt, nutzt \"auto\".");
+            backend = "auto";
+        }
+        LocalBackend = backend;
+
+        // Nur der Dateiname zaehlt; ein mitgegebener Pfad wuerde am falschen Ort suchen.
+        if (!string.IsNullOrWhiteSpace(LocalModel))
+        {
+            var name = Path.GetFileName(LocalModel.Trim());
+            if (name != LocalModel.Trim())
+                Log.Write("local_model: nur der Dateiname zaehlt, aus \"" + LocalModel + "\" wird \"" + name + "\".");
+            LocalModel = name;
+        }
+        if (LocalThreads < 0 || LocalThreads > 128) LocalThreads = 0;
 
         LlmExtra ??= new JsonObject();
         Vocabulary ??= VocabularyEntry.Defaults();

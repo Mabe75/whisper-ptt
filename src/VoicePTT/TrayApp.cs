@@ -28,6 +28,18 @@ public sealed class TrayApp : ApplicationContext
     // sichtbar sein, nicht erst beim ersten Diktat auffallen.
     private string _healthGateway = "wird geprüft...";
     private bool _searchRunning;
+
+    /// <summary>Laeuft das Diktat gerade auf diesem Rechner, weil kein Dienst antwortet?
+    /// Bewusst nur zur Laufzeit: die Konfiguration behaelt den Heimweg, sonst faende
+    /// das Programm nach der Rueckkehr nicht mehr zurueck.</summary>
+    private bool _lokalAushilfe;
+
+    /// <summary>War das Sprachmodell bei der letzten Pruefung weg? Dann wird es beim
+    /// Diktat uebersprungen, statt in jeden Zeitablauf zu laufen.</summary>
+    private bool _llmWeg;
+
+    private bool _modellLaedt;
+    private int _modellProzent;
     private List<ServiceFinder.Fund> _funde = new();
     private string _healthLlm = "wird geprüft...";
 
@@ -122,23 +134,89 @@ public sealed class TrayApp : ApplicationContext
 
         var whisperWeg = !_healthGateway.StartsWith("Erreichbar");
         var llmWeg = _cfg.LlmConfigured && !_healthLlm.StartsWith("Erreichbar");
+        _llmWeg = llmWeg;
 
         // Antwortet etwas nicht, ist meist nur der Port gewandert. Erst suchen, dann klagen.
         if ((whisperWeg || llmWeg) && _cfg.CanDiscover)
         {
             Log.Write("Dienst nicht erreichbar - starte Suche.");
             if (await SucheUndUebernehmeAsync(laut).ConfigureAwait(true)) return;
+
+            // Die Suche kann etwas eingetragen haben - der alte Befund gilt dann nicht mehr.
+            whisperWeg = !_healthGateway.StartsWith("Erreichbar");
+            llmWeg = _cfg.LlmConfigured && !_healthLlm.StartsWith("Erreichbar");
+            _llmWeg = llmWeg;
         }
 
-        if (whisperWeg || llmWeg) Warn(WhisperLabel + ": " + _healthGateway + "\nLLM: " + _healthLlm);
+        if (whisperWeg) await VersucheAushilfeAsync().ConfigureAwait(true);
+        else await BeendeAushilfeAsync().ConfigureAwait(true);
+
+        if (_lokalAushilfe)
+        {
+            // Kein Grund zur Klage: es laeuft ja, nur eben hier.
+            if (laut) Info(WhisperLabel + ": " + WhisperZustand + "\nLLM: " + _healthLlm);
+        }
+        else if (whisperWeg || llmWeg) Warn(WhisperLabel + ": " + _healthGateway + "\nLLM: " + _healthLlm);
         else if (laut) Info(WhisperLabel + ": " + _healthGateway + "\nLLM: " + _healthLlm);
 
         static string Shorten(string s) => s.Length <= 90 ? s : s.Substring(0, 87) + "...";
     }
 
+    /// <summary>Kein Dienst da, aber ein Modell liegt hier: dann eben selbst erkennen.
+    /// Erst nach bestandener Pruefaufnahme - sonst faende der Benutzer beim naechsten
+    /// Diktat heraus, dass die Bibliothek gar nicht zu seinem Rechner passt.</summary>
+    private async Task VersucheAushilfeAsync()
+    {
+        if (_lokalAushilfe) return;
+        if (!_cfg.LocalFallback || !_cfg.LocalReady) return;
+        if (WhisperModes.Parse(_cfg.EndpointType) == WhisperMode.Local) return;   // laeuft ohnehin hier
+
+        Log.Write("Kein Whisper-Dienst erreichbar - pruefe die Erkennung auf diesem Rechner.");
+        var fehler = await LocalWhisper.TestAsync(_cfg).ConfigureAwait(true);
+        if (fehler.Length != 0)
+        {
+            Log.Write("Erkennung auf diesem Rechner nicht einsatzbereit:", fehler);
+            Warn("Kein Whisper-Dienst erreichbar, und die Erkennung auf diesem Rechner geht auch nicht:\n" + fehler);
+            return;
+        }
+
+        _lokalAushilfe = true;
+        Log.Write("Diktat l\u00e4uft ab jetzt auf diesem Rechner:", _cfg.LocalModel, "\u00fcber", LocalWhisper.Backend + ".");
+        Info("Kein Whisper-Dienst erreichbar.\nDas Diktat l\u00e4uft jetzt auf diesem Rechner - ohne Korrektur.");
+        UpdateTooltip();
+    }
+
+    /// <summary>Der Dienst antwortet wieder: zurueck ins Netz, und das Modell aus dem
+    /// Speicher werfen - ein grosses belegt ueber ein Gigabyte.</summary>
+    private async Task BeendeAushilfeAsync()
+    {
+        if (!_lokalAushilfe) return;
+
+        _lokalAushilfe = false;
+        LocalWhisper.Unload();
+        Log.Write("Whisper wieder erreichbar - Diktat l\u00e4uft wieder \u00fcber das Netz.");
+        Info("Whisper ist wieder erreichbar - das Diktat l\u00e4uft wieder \u00fcber das Netz.");
+        UpdateTooltip();
+        await Task.CompletedTask;
+    }
+
+    /// <summary>Was gerade wirklich erkennt - der Rueckfall zaehlt mehr als die Einstellung.</summary>
+    private WhisperMode EffektiverModus =>
+        _lokalAushilfe ? WhisperMode.Local : WhisperModes.Parse(_cfg.EndpointType);
+
+    /// <summary>Was in der Whisper-Zeile steht. Bei eingesprungener Aushilfe waere die
+    /// Meldung des Dienstes irrefuehrend - erkannt wird ja hier, nicht dort.</summary>
+    private string WhisperZustand => _lokalAushilfe
+        ? _cfg.LocalModel + " \u00fcber " + LocalWhisper.Backend + " (Dienst nicht erreichbar)"
+        : _healthGateway;
+
     /// <summary>Wie die Whisper-Zeile im Menue heisst - je nach Betriebsart.</summary>
-    private string WhisperLabel =>
-        WhisperModes.Parse(_cfg.EndpointType) == WhisperMode.Gateway ? "Gateway" : "Whisper";
+    private string WhisperLabel => EffektiverModus switch
+    {
+        WhisperMode.Local => "Erkennung hier",
+        WhisperMode.Gateway => "Gateway",
+        _ => "Whisper",
+    };
 
     /// <summary>Sucht die Dienste. Eingetragen wird nur, was eindeutig ist: Was laeuft,
     /// bleibt unangetastet, und bei mehreren Fundstuecken entscheidet der Mensch ueber
@@ -232,7 +310,7 @@ public sealed class TrayApp : ApplicationContext
         _cfg.Save();
         Log.Write("Von Hand eingetragen:", f.ToString() + ".");
         await AktualisiereZustandAsync().ConfigureAwait(true);
-        Info(f + "\n" + (f.Kind == ServiceKind.Llm ? "LLM: " + _healthLlm : WhisperLabel + ": " + _healthGateway));
+        Info(f + "\n" + (f.Kind == ServiceKind.Llm ? "LLM: " + _healthLlm : WhisperLabel + ": " + WhisperZustand));
     }
 
     private async Task AktualisiereZustandAsync()
@@ -456,7 +534,15 @@ public sealed class TrayApp : ApplicationContext
             var llm = profile.UsesLlm && _cfg.LlmConfigured;
             var gatewayCorrection = profile.UsesGatewayCorrection || (profile.UsesLlm && !_cfg.LlmConfigured);
 
-            var text = await Transcriber.TranscribeAsync(wav, _cfg, gatewayCorrection);
+            // Unterwegs ist meist auch das Sprachmodell weg. Es trotzdem zu fragen hiesse,
+            // vor jedem eingefuegten Satz auf einen Zeitablauf zu warten.
+            if (llm && _lokalAushilfe && _llmWeg)
+            {
+                llm = false;
+                Log.Write(profile.ToString(), "- kein Sprachmodell erreichbar, Text bleibt roh.");
+            }
+
+            var text = await Transcriber.TranscribeAsync(wav, _cfg, gatewayCorrection, EffektiverModus);
             var whisperMs = watch.ElapsedMilliseconds;
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -523,8 +609,10 @@ public sealed class TrayApp : ApplicationContext
     private void UpdateTooltip()
     {
         string state;
-        if (_running != null) state = "Aufnahme: " + _running.Name;
+        if (_modellLaedt) state = "Modell wird geladen: " + _modellProzent + " %";
+        else if (_running != null) state = "Aufnahme: " + _running.Name;
         else if (_busy) state = "Wird verarbeitet...";
+        else if (_lokalAushilfe) state = "Erkennung auf diesem Rechner";
         else
         {
             var first = _cfg.Profiles.FirstOrDefault(p => p.Active);
@@ -542,7 +630,7 @@ public sealed class TrayApp : ApplicationContext
         _menu.Items.Clear();
 
         _menu.Items.Add(new ToolStripMenuItem("Voice Push-to-Talk " + Updater.CurrentText) { Enabled = false });
-        _menu.Items.Add(new ToolStripMenuItem(WhisperLabel + ": " + _healthGateway) { Enabled = false });
+        _menu.Items.Add(new ToolStripMenuItem(WhisperLabel + ": " + WhisperZustand) { Enabled = false });
         _menu.Items.Add(new ToolStripMenuItem("LLM: " + _healthLlm) { Enabled = false });
         _menu.Items.Add(new ToolStripSeparator());
 
@@ -577,6 +665,7 @@ public sealed class TrayApp : ApplicationContext
         if (_cfg.WhisperModels.Count > 0 &&
             WhisperModes.Parse(_cfg.EndpointType) == WhisperMode.WhisperCpp)
             _menu.Items.Add(WhisperModelMenu());
+        _menu.Items.Add(LocalMenu());
 
         var passthrough = new ToolStripMenuItem("Taste an aktives Fenster weitergeben", null, (_, _) =>
         {
@@ -641,6 +730,158 @@ public sealed class TrayApp : ApplicationContext
             });
         }
         return root;
+    }
+
+    /// <summary>Alles zur Erkennung auf diesem Rechner: Modell holen, auswaehlen,
+    /// von Hand umschalten. Nur hier, nicht im Einstellungsdialog - es geht um
+    /// Dateien von einigen hundert Megabyte, das will sichtbar sein.</summary>
+    private ToolStripMenuItem LocalMenu()
+    {
+        var root = new ToolStripMenuItem("Erkennung hier (ohne Netz)");
+
+        var da = LocalWhisper.Installed();
+        root.DropDownItems.Add(new ToolStripMenuItem(
+            _cfg.LocalReady
+                ? "Bereit: " + _cfg.LocalModel + (LocalWhisper.Ready ? " \u00fcber " + LocalWhisper.Backend : "")
+                : "Kein Modell vorhanden") { Enabled = false });
+        root.DropDownItems.Add(new ToolStripSeparator());
+
+        // Vorhandene Modelle zur Auswahl
+        foreach (var datei in da)
+        {
+            var d = datei;
+            var k = ModelStore.Find(d);
+            root.DropDownItems.Add(new ToolStripMenuItem(k?.Label ?? d, null, (_, _) => WaehleLokalesModell(d))
+            {
+                Checked = string.Equals(d, _cfg.LocalModel, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        if (da.Count > 0) root.DropDownItems.Add(new ToolStripSeparator());
+
+        // Was noch fehlt, laesst sich holen
+        var fehlend = ModelStore.Catalog.Where(m => !da.Contains(m.File, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (fehlend.Count > 0)
+        {
+            var holen = new ToolStripMenuItem("Modell holen") { Enabled = !_modellLaedt };
+            foreach (var m in fehlend)
+            {
+                var mm = m;
+                holen.DropDownItems.Add(new ToolStripMenuItem(
+                    m.Label + "   (" + m.SizeText + ")", null, (_, _) => _ = HoleModellAsync(mm))
+                { ToolTipText = m.Hint });
+            }
+            root.DropDownItems.Add(holen);
+        }
+
+        if (da.Count > 0)
+        {
+            var weg = new ToolStripMenuItem("Modell l\u00f6schen");
+            foreach (var datei in da)
+            {
+                var d = datei;
+                weg.DropDownItems.Add(new ToolStripMenuItem(ModelStore.Find(d)?.Label ?? d, null,
+                    (_, _) => LoescheLokalesModell(d)));
+            }
+            root.DropDownItems.Add(weg);
+        }
+
+        // Von Hand umschalten - zum Ausprobieren, ohne das Netz abzuziehen
+        if (_cfg.LocalReady && WhisperModes.Parse(_cfg.EndpointType) != WhisperMode.Local)
+        {
+            root.DropDownItems.Add(new ToolStripSeparator());
+            root.DropDownItems.Add(_lokalAushilfe
+                ? new ToolStripMenuItem("Wieder \u00fcber das Netz erkennen", null,
+                                        (_, _) => _ = BeendeAushilfeAsync())
+                : new ToolStripMenuItem("Jetzt hier erkennen (zum Ausprobieren)", null,
+                                        (_, _) => _ = ErzwingeAushilfeAsync()));
+        }
+
+        return root;
+    }
+
+    private void WaehleLokalesModell(string datei)
+    {
+        _cfg.LocalModel = datei;
+        _cfg.Save();
+        LocalWhisper.Unload();        // beim naechsten Diktat wird das neue geladen
+        Log.Write("Modell f\u00fcr diesen Rechner gew\u00e4hlt:", datei + ".");
+        Info("Modell gew\u00e4hlt: " + (ModelStore.Find(datei)?.Label ?? datei));
+    }
+
+    private void LoescheLokalesModell(string datei)
+    {
+        if (MessageBox.Show(ModelStore.Find(datei)?.Label + " (" + datei + ") wirklich l\u00f6schen?\n" +
+                            "Zum Wiederholen muss es neu geladen werden.",
+                            "Modell l\u00f6schen", MessageBoxButtons.YesNo, MessageBoxIcon.Question)
+            != DialogResult.Yes) return;
+
+        if (string.Equals(datei, _cfg.LocalModel, StringComparison.OrdinalIgnoreCase)) LocalWhisper.Unload();
+
+        var fehler = ModelStore.Remove(datei);
+        if (fehler.Length != 0) { Warn("L\u00f6schen gescheitert: " + fehler); return; }
+
+        if (string.Equals(datei, _cfg.LocalModel, StringComparison.OrdinalIgnoreCase))
+        {
+            // Ein anderes vorhandenes nachruecken lassen, sonst steht der Rueckfall leer da.
+            _cfg.LocalModel = LocalWhisper.Installed().FirstOrDefault() ?? "";
+            _cfg.Save();
+            if (_lokalAushilfe && !_cfg.LocalReady) _lokalAushilfe = false;
+        }
+        Log.Write("Modell gel\u00f6scht:", datei + ".");
+        Info("Gel\u00f6scht: " + datei);
+    }
+
+    /// <summary>Von Hand auf diesen Rechner umschalten, um es einmal zu sehen -
+    /// die naechste Dienstpruefung holt es wieder zurueck, sobald Whisper antwortet.</summary>
+    private async Task ErzwingeAushilfeAsync()
+    {
+        if (_rec.IsRecording || _busy) { Info("Erst die laufende Aufnahme beenden."); return; }
+
+        var fehler = await LocalWhisper.TestAsync(_cfg).ConfigureAwait(true);
+        if (fehler.Length != 0) { Warn("Die Erkennung auf diesem Rechner geht nicht:\n" + fehler); return; }
+
+        _lokalAushilfe = true;
+        UpdateTooltip();
+        Log.Write("Von Hand auf diesen Rechner umgestellt:", _cfg.LocalModel, "\u00fcber", LocalWhisper.Backend + ".");
+        Info("Diktat l\u00e4uft jetzt auf diesem Rechner: " + LocalWhisper.Backend +
+             "\nDie n\u00e4chste Dienstpr\u00fcfung schaltet zur\u00fcck, sobald Whisper wieder antwortet.");
+    }
+
+    private async Task HoleModellAsync(ModelInfo m)
+    {
+        if (_modellLaedt) { Info("Es wird schon ein Modell geladen."); return; }
+
+        _modellLaedt = true;
+        _modellProzent = 0;
+        UpdateTooltip();
+        Log.Write("Modell wird geholt:", m.File, "(" + m.SizeText + ")");
+        Info("Lade " + m.Label + " (" + m.SizeText + ").\nDer Fortschritt steht im Hinweistext des Symbols.");
+
+        var fortschritt = new Progress<int>(prozent =>
+        {
+            _modellProzent = prozent;
+            UpdateTooltip();
+        });
+
+        var fehler = await ModelStore.FetchAsync(m, fortschritt).ConfigureAwait(true);
+
+        _modellLaedt = false;
+        UpdateTooltip();
+
+        if (fehler.Length != 0)
+        {
+            Log.Write("Modell konnte nicht geholt werden:", fehler);
+            Warn("Das Modell konnte nicht geladen werden:\n" + fehler);
+            return;
+        }
+
+        // Noch keins eingestellt? Dann dieses - sonst haette das Holen keine Wirkung.
+        if (string.IsNullOrWhiteSpace(_cfg.LocalModel))
+        {
+            _cfg.LocalModel = m.File;
+            _cfg.Save();
+        }
+        Info(m.Label + " ist da.\nDas Diktat l\u00e4uft jetzt auch ohne Heimnetz.");
     }
 
     private ToolStripMenuItem MicMenu()
